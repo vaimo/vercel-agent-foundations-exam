@@ -2,6 +2,7 @@
   "name": "ship-it-shop",
   "version": "0.1.0",
   "private": true,
+  "packageManager": "pnpm@11.29.1",
   "engines": {
     "pnpm": ">=11"
   },
