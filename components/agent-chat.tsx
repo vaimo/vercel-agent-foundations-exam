@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useChat } from "@ai-sdk/react";
-import { DefaultChatTransport, getToolOrDynamicToolName, isToolUIPart, type DynamicToolUIPart, type ToolUIPart } from "ai";
+import { DefaultChatTransport, isToolUIPart, type DynamicToolUIPart, type ToolUIPart } from "ai";
 import { AlertCircle, Check, ShoppingBag } from "lucide-react";
 import {
   Conversation,
@@ -30,8 +30,10 @@ import { Spinner } from "@/components/ui/spinner";
 import type { ShoppingAgentUIMessage } from "@/lib/agent";
 import {
   AgentCategoryTiles,
+  AgentOrderCard,
   AgentProductCard,
   AgentProductList,
+  AgentReturnCard,
 } from "@/components/agent-tool-cards";
 
 // One starter per capability: categories, search, product details,
@@ -44,14 +46,9 @@ const SUGGESTIONS = [
   "I'd like to return an order",
 ];
 
-const TOOL_LABELS: Record<string, [running: string, done: string]> = {
-  getOrderDetails: ["Looking up your order…", "Looked up your order"],
-  requestReturn: ["Filing your return…", "Return request sent"],
-};
-
-/** Small, tool-agnostic progress line; shoppers never see tool names. */
+/** Fallback progress line for tools without a card; never shows tool names. */
 function ToolStatus({ part }: { part: ToolUIPart | DynamicToolUIPart }) {
-  const [running, done] = TOOL_LABELS[getToolOrDynamicToolName(part)] ?? ["Working…", "Done"];
+  const [running, done] = ["Working…", "Done"];
   const finished = part.state === "output-available" || part.state === "output-error";
   return (
     <div
@@ -109,6 +106,10 @@ export function AgentChat() {
                         return <AgentProductCard key={key} invocation={p} />;
                       case "tool-listCategories":
                         return <AgentCategoryTiles key={key} invocation={p} />;
+                      case "tool-getOrderDetails":
+                        return <AgentOrderCard key={key} invocation={p} />;
+                      case "tool-requestReturn":
+                        return <AgentReturnCard key={key} invocation={p} />;
                     }
                     if (isToolUIPart(p)) {
                       return <ToolStatus key={key} part={p} />;

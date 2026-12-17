@@ -13,6 +13,7 @@ import Link from "next/link";
 import {
   AlertCircle,
   Backpack,
+  CircleCheck,
   BookOpen,
   Coffee,
   Cpu,
@@ -23,6 +24,8 @@ import {
   Monitor,
   NotebookPen,
   Package,
+  Receipt,
+  RotateCcw,
   Shirt,
   ShoppingCart,
   type LucideIcon,
@@ -34,7 +37,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { formatPrice } from "@/lib/format";
 import type {
   ListCategoriesInvocation,
+  OrderDetailsInvocation,
   ProductDetailsInvocation,
+  RequestReturnInvocation,
   SearchProductsInvocation,
 } from "@/lib/agent";
 import type { Product } from "@/lib/types";
@@ -319,5 +324,184 @@ export function AgentCategoryTiles({ invocation }: { invocation: ListCategoriesI
         );
       })}
     </ul>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Orders and returns
+// ---------------------------------------------------------------------------
+
+const dateFormat = new Intl.DateTimeFormat("en-US", {
+  dateStyle: "medium",
+  timeZone: "UTC",
+});
+
+function formatDate(iso: string) {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : dateFormat.format(d);
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const label = status.charAt(0).toUpperCase() + status.slice(1).replace(/_/g, " ");
+  const variant = status === "cancelled" || status === "rejected" ? "destructive" : "secondary";
+  return <Badge variant={variant}>{label}</Badge>;
+}
+
+type LineItem = {
+  productId: string;
+  name: string;
+  slug: string | null;
+  image: string | null;
+  quantity: number;
+  lineTotal?: number;
+};
+
+function LineItems({ items, currency, label }: { items: LineItem[]; currency?: string; label: string }) {
+  return (
+    <ul className="flex flex-col gap-2" aria-label={label}>
+      {items.map((item) => {
+        const body = (
+          <>
+            <div className="relative size-10 shrink-0 overflow-hidden rounded-md bg-secondary">
+              {item.image && <Image src={item.image} alt="" fill sizes="40px" className="object-cover" />}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm">{item.name}</p>
+              <p className="text-xs text-muted-foreground">Qty {item.quantity}</p>
+            </div>
+            {item.lineTotal !== undefined && currency && (
+              <span className="shrink-0 text-sm">{formatPrice(item.lineTotal, currency)}</span>
+            )}
+          </>
+        );
+        return (
+          <li key={item.productId}>
+            {item.slug ? (
+              <Link
+                href={`/products/${item.slug}`}
+                className="flex items-center gap-3 rounded-md transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                {body}
+              </Link>
+            ) : (
+              <div className="flex items-center gap-3">{body}</div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function CardSkeleton({ label }: { label: string }) {
+  return (
+    <LoadingBlock label={label}>
+      <div className="flex flex-col gap-3 rounded-lg border p-4">
+        <Skeleton className="h-4 w-1/3" />
+        {[0, 1].map((i) => (
+          <div key={i} className="flex items-center gap-3">
+            <Skeleton className="size-10 rounded-md" />
+            <Skeleton className="h-3.5 flex-1" />
+          </div>
+        ))}
+        <Skeleton className="h-3.5 w-1/2" />
+      </div>
+    </LoadingBlock>
+  );
+}
+
+export function AgentOrderCard({ invocation }: { invocation: OrderDetailsInvocation }) {
+  if (isRunning(invocation.state)) return <CardSkeleton label="Looking up your order…" />;
+  if (invocation.state === "output-error") {
+    return <ToolNotice>The order lookup didn&apos;t finish.</ToolNotice>;
+  }
+  if (invocation.state !== "output-available") return null;
+
+  const output = invocation.output;
+  if (!output.ok) {
+    return (
+      <ToolNotice>
+        {output.notFound
+          ? `No order found with ID ${invocation.input.orderId}.`
+          : "Order lookup is unavailable right now."}
+      </ToolNotice>
+    );
+  }
+
+  const { order } = output;
+  const headingId = `agent-order-${invocation.toolCallId}`;
+  return (
+    <article className="w-full rounded-lg border border-border bg-card p-4" aria-labelledby={headingId}>
+      <header className="mb-3 flex items-start justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <Receipt className="size-4 text-muted-foreground" aria-hidden="true" />
+          <div>
+            <h3 id={headingId} className="text-sm font-medium">
+              Order {order.id}
+            </h3>
+            <p className="text-xs text-muted-foreground">Placed {formatDate(order.createdAt)}</p>
+          </div>
+        </div>
+        <StatusBadge status={order.status} />
+      </header>
+      <LineItems items={order.items} currency={order.currency} label={`Items in order ${order.id}`} />
+      <dl className="mt-3 grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 border-t pt-3 text-sm">
+        <dt className="text-muted-foreground">Subtotal</dt>
+        <dd className="text-right">{formatPrice(order.subtotal, order.currency)}</dd>
+        <dt className="text-muted-foreground">Tax</dt>
+        <dd className="text-right">{formatPrice(order.tax, order.currency)}</dd>
+        <dt className="font-medium">Total</dt>
+        <dd className="text-right font-medium">{formatPrice(order.total, order.currency)}</dd>
+      </dl>
+    </article>
+  );
+}
+
+export function AgentReturnCard({ invocation }: { invocation: RequestReturnInvocation }) {
+  if (isRunning(invocation.state)) return <CardSkeleton label="Filing your return…" />;
+  if (invocation.state === "output-error") {
+    return <ToolNotice>The return wasn&apos;t filed. Please try again.</ToolNotice>;
+  }
+  if (invocation.state !== "output-available") return null;
+
+  const output = invocation.output;
+  if (!output.ok) {
+    return <ToolNotice>The return wasn&apos;t filed: {output.error}</ToolNotice>;
+  }
+
+  const { return: filed, refund } = output;
+  const headingId = `agent-return-${invocation.toolCallId}`;
+  return (
+    <article className="w-full rounded-lg border border-border bg-card p-4" aria-labelledby={headingId}>
+      <header className="mb-3 flex items-start justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <RotateCcw className="size-4 text-muted-foreground" aria-hidden="true" />
+          <div>
+            <h3 id={headingId} className="text-sm font-medium">
+              Return requested
+            </h3>
+            <p className="text-xs text-muted-foreground">
+              Order {filed.orderId} · {formatDate(filed.createdAt)}
+            </p>
+          </div>
+        </div>
+        <StatusBadge status={filed.status} />
+      </header>
+      <LineItems items={filed.items} label="Items being returned" />
+      <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 border-t pt-3 text-sm">
+        <dt className="text-muted-foreground">Reason</dt>
+        <dd className="text-right">{filed.reason}</dd>
+        <dt className="text-muted-foreground">Return ID</dt>
+        <dd className="break-all text-right font-mono text-xs leading-5">{filed.id}</dd>
+      </dl>
+      <p className="mt-3 flex items-start gap-2 text-xs text-muted-foreground">
+        <CircleCheck className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+        {"amount" in refund && refund.amount !== undefined && refund.currency
+          ? `Refund of ${formatPrice(refund.amount, refund.currency)} preauthorized.`
+          : "note" in refund && refund.note
+            ? refund.note
+            : "Your refund will be confirmed once the return is processed."}
+      </p>
+    </article>
   );
 }

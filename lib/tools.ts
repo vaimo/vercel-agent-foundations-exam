@@ -249,8 +249,8 @@ export const requestReturn = tool({
         preauthorizeRefund(order.id),
         notifyReturnInProcess(order.id),
       ]);
-      const names = new Map(
-        (order.items as OrderItemWithProduct[]).map((i) => [i.productId, i.product?.name ?? i.productId]),
+      const products = new Map(
+        (order.items as OrderItemWithProduct[]).map((i) => [i.productId, i.product]),
       );
       return {
         ok: true as const,
@@ -258,7 +258,15 @@ export const requestReturn = tool({
           id: filed.id,
           orderId: filed.orderId,
           status: filed.status,
-          items: filed.items.map((i) => ({ ...i, name: names.get(i.productId) ?? i.productId })),
+          items: filed.items.map((i) => {
+            const product = products.get(i.productId);
+            return {
+              ...i,
+              name: product?.name ?? i.productId,
+              slug: product?.slug ?? null,
+              image: product?.images[0] ?? null,
+            };
+          }),
           reason: filed.reason,
           createdAt: filed.createdAt,
         },
