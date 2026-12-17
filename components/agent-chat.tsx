@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import { useChat } from "@ai-sdk/react";
-import { DefaultChatTransport } from "ai";
-import { AlertCircle, ShoppingBag } from "lucide-react";
+import { DefaultChatTransport, getToolOrDynamicToolName, isToolUIPart, type DynamicToolUIPart, type ToolUIPart } from "ai";
+import { AlertCircle, Check, ShoppingBag } from "lucide-react";
 import {
   Conversation,
   ConversationContent,
@@ -34,6 +34,29 @@ const SUGGESTIONS = [
   "Show me something for my desk",
   "I'd like to return an order",
 ];
+
+const TOOL_LABELS: Record<string, [running: string, done: string]> = {
+  searchProducts: ["Searching products…", "Searched products"],
+  listCategories: ["Checking categories…", "Checked categories"],
+  getProductDetails: ["Looking up product details…", "Looked up product details"],
+  getOrderDetails: ["Looking up your order…", "Looked up your order"],
+  requestReturn: ["Filing your return…", "Return request sent"],
+};
+
+/** Small, tool-agnostic progress line; shoppers never see tool names. */
+function ToolStatus({ part }: { part: ToolUIPart | DynamicToolUIPart }) {
+  const [running, done] = TOOL_LABELS[getToolOrDynamicToolName(part)] ?? ["Working…", "Done"];
+  const finished = part.state === "output-available" || part.state === "output-error";
+  return (
+    <div
+      className="flex items-center gap-2 text-xs text-muted-foreground"
+      role="status"
+    >
+      {finished ? <Check className="size-3.5" aria-hidden="true" /> : <Spinner className="size-3.5" />}
+      {finished ? done : running}
+    </div>
+  );
+}
 
 export function AgentChat() {
   const [input, setInput] = useState("");
@@ -68,11 +91,16 @@ export function AgentChat() {
             messages.map((m) => (
               <Message key={m.id} from={m.role}>
                 <MessageContent>
-                  {m.parts.map((p, i) =>
-                    p.type === "text" ? (
-                      <MessageResponse key={`${m.id}-${i}`}>{p.text}</MessageResponse>
-                    ) : null,
-                  )}
+                  {m.parts.map((p, i) => {
+                    const key = `${m.id}-${i}`;
+                    if (p.type === "text") {
+                      return <MessageResponse key={key}>{p.text}</MessageResponse>;
+                    }
+                    if (isToolUIPart(p)) {
+                      return <ToolStatus key={key} part={p} />;
+                    }
+                    return null;
+                  })}
                 </MessageContent>
               </Message>
             ))
