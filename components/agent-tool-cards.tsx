@@ -161,7 +161,12 @@ export function AgentProductList({
   if (invocation.state !== "output-available") return null;
 
   const output = invocation.output;
-  if (!output.ok) return <ToolNotice>Product search is unavailable right now.</ToolNotice>;
+  if (!output.ok) {
+    // An unknown category isn't an outage: the agent explains and offers
+    // the valid categories, so render nothing here.
+    if ("invalidCategory" in output) return null;
+    return <ToolNotice>Product search is unavailable right now.</ToolNotice>;
+  }
   if (output.count === 0) return null;
 
   const shown = expanded ? output.products : output.products.slice(0, MAX_LIST_ITEMS);

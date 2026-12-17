@@ -263,11 +263,17 @@ export async function getProductById(idOrSlug: string): Promise<Product> {
   });
 }
 
-export async function getCategories(): Promise<Category[]> {
-  console.log("[getCategories]");
-  return request<Category[]>("/categories", {
-    next: { revalidate: DEFAULT_REVALIDATE, tags: ["categories"] },
-  });
+export async function getCategories(
+  options: { fresh?: boolean } = {},
+): Promise<Category[]> {
+  console.log("[getCategories]", options.fresh ? "(fresh)" : "");
+  return request<Category[]>(
+    "/categories",
+    // `fresh` skips the 5-minute cache: the agent always sees current categories.
+    options.fresh
+      ? { cache: "no-store" }
+      : { next: { revalidate: DEFAULT_REVALIDATE, tags: ["categories"] } },
+  );
 }
 
 export async function getPromotion(): Promise<Promotion | null> {

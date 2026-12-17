@@ -86,6 +86,27 @@ const orderIdSchema = z
   .regex(/^[A-Za-z0-9_-]{1,64}$/, "Order IDs contain only letters, numbers, - and _.")
   .describe("The order ID exactly as the customer gave it, e.g. 11111.");
 
+type CategoryResolution =
+  | { status: "found"; slug: string }
+  | { status: "unknown"; valid: string[] }
+  | { status: "unverified" };
+
+async function resolveCategory(input: string): Promise<CategoryResolution> {
+  let categories;
+  try {
+    categories = await getCategories({ fresh: true });
+  } catch {
+    return { status: "unverified" };
+  }
+  const needle = input.trim().toLowerCase();
+  const match = categories.find(
+    (c) => c.slug.toLowerCase() === needle || c.name.toLowerCase() === needle,
+  );
+  return match
+    ? { status: "found", slug: match.slug }
+    : { status: "unknown", valid: categories.map((c) => c.slug) };
+}
+
 export const searchProducts = tool({
   description:
     "Search the store catalog. Use for any question about what the store sells, recommendations, or finding a product by name, type, or color. Returns product summaries (prices in integer cents).",
@@ -101,7 +122,7 @@ export const searchProducts = tool({
       .trim()
       .max(50)
       .optional()
-      .describe("Category slug from getAllCategories. Only set when the customer clearly wants one category."),
+      .describe("Category slug or name (e.g. 'mugs' or 'T-Shirts'); checked against the store's live categories. Only set when the customer clearly wants one category."),
     limit: z.number().int().min(1).max(20).default(8),
     page: z
       .number()
@@ -111,7 +132,24 @@ export const searchProducts = tool({
       .default(1)
       .describe("Results page, starting at 1. Use page 2, 3, … to keep browsing when hasMore is true."),
   }),
-  execute: async ({ query, category, limit, page }) => {
+  execute: async ({ query, category: rawCategory, limit, page }) => {
+    let category = rawCategory || undefined;
+    if (category) {
+      // Only filter by categories that exist in the store right now. Accept
+      // the slug or the display name ("T-Shirts" -> "t-shirts").
+      const resolved = await resolveCategory(category);
+      if (resolved.status === "unknown") {
+        return {
+          ok: false as const,
+          invalidCategory: true,
+          error: `There is no "${category}" category. Valid categories: ${resolved.valid.join(", ")}.`,
+          validCategories: resolved.valid,
+        };
+      }
+      if (resolved.status === "found") category = resolved.slug;
+      // status "unverified": the category list is unavailable; let the
+      // catalog API decide rather than failing the whole search.
+    }
     try {
       // Fetch everything up to the end of the requested page plus one row,
       // then slice the page out; the extra row tells us whether more exist.
@@ -141,7 +179,7 @@ export const getAllCategories = tool({
   inputSchema: z.object({}),
   execute: async () => {
     try {
-      const categories = await getCategories();
+      const categories = await getCategories({ fresh: true });
       return {
         ok: true as const,
         categories: categories.map((c) => ({ slug: c.slug, name: c.name, productCount: c.productCount })),
