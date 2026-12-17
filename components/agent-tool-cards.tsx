@@ -37,6 +37,7 @@ import { useCart } from "@/components/cart-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { formatPrice } from "@/lib/format";
 import type {
   GetAllCategoriesInvocation,
@@ -53,21 +54,60 @@ function isRunning(state: string) {
   return state === "input-streaming" || state === "input-available";
 }
 
-function ToolNotice({ children }: { children: React.ReactNode }) {
+/** Failure, empty or not-found result, explained in the card itself. */
+function ToolNotice({ children, action }: { children: React.ReactNode; action?: React.ReactNode }) {
   return (
-    <p className="flex items-center gap-2 text-xs text-muted-foreground">
-      <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
-      {children}
-    </p>
+    <div className="flex w-full flex-col items-start gap-2 rounded-lg border border-dashed border-border p-3">
+      <p className="flex items-start gap-2 text-xs text-muted-foreground">
+        <AlertCircle className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+        <span>{children}</span>
+      </p>
+      {action}
+    </div>
   );
 }
 
+/** Visible progress line (what is being looked up) above a skeleton. */
 function LoadingBlock({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div role="status" aria-label={label} className="w-full">
+    <div role="status" className="flex w-full flex-col gap-2">
+      <p className="flex items-center gap-2 text-xs text-muted-foreground">
+        <Spinner className="size-3.5" />
+        {label}
+      </p>
       {children}
-      <span className="sr-only">{label}</span>
     </div>
+  );
+}
+
+/** "Searching products for "mug" in Mugs…" from a (possibly partial) input. */
+function searchLabel(input?: { query?: string; category?: string; page?: number }) {
+  const what = input?.query ? `Searching products for "${input.query}"` : "Browsing products";
+  const where = input?.category ? ` in ${categoryLabel(input.category)}` : "";
+  const page = input?.page && input.page > 1 ? ` (page ${input.page})` : "";
+  return `${what}${where}${page}…`;
+}
+
+function FilterChip({
+  children,
+  onClick,
+  disabled,
+}: {
+  children: React.ReactNode;
+  onClick: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      className="h-7 rounded-full px-3 text-xs"
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {children}
+    </Button>
   );
 }
 
@@ -113,17 +153,13 @@ function CategoryFilters({
   return (
     <div className="flex flex-wrap gap-2" role="group" aria-label="Narrow results by category">
       {[...counts.entries()].map(([slug, n]) => (
-        <Button
+        <FilterChip
           key={slug}
-          type="button"
-          size="sm"
-          variant="outline"
-          className="h-7 rounded-full px-3 text-xs"
           disabled={disabled}
           onClick={() => onFilter(`Show only ${categoryLabel(slug)}${forQuery} (category: ${slug})`)}
         >
           {categoryLabel(slug)} <span className="text-muted-foreground">{n}</span>
-        </Button>
+        </FilterChip>
       ))}
     </div>
   );
@@ -142,7 +178,7 @@ export function AgentProductList({
   const [expanded, setExpanded] = useState(false);
   if (isRunning(invocation.state)) {
     return (
-      <LoadingBlock label="Searching products…">
+      <LoadingBlock label={searchLabel(invocation.input)}>
         <div className="flex flex-col gap-2">
           {[0, 1, 2].map((i) => (
             <div key={i} className="flex items-center gap-3 rounded-lg border p-2">
@@ -163,17 +199,65 @@ export function AgentProductList({
   if (invocation.state !== "output-available") return null;
 
   const output = invocation.output;
+  const query = invocation.input.query;
+  const category = invocation.input.category;
   if (!output.ok) {
-    // An unknown category isn't an outage: the agent explains and offers
-    // the valid categories, so render nothing here.
-    if ("invalidCategory" in output) return null;
-    return <ToolNotice>Product search is unavailable right now.</ToolNotice>;
+    if ("invalidCategory" in output) {
+      return (
+        <ToolNotice
+          action={
+            onFilter && (
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Valid categories">
+                {output.validCategories.map((slug) => (
+                  <FilterChip
+                    key={slug}
+                    disabled={disabled}
+                    onClick={() =>
+                      onFilter(
+                        `Show ${categoryLabel(slug)}${query ? ` matching "${query}"` : ""} (category: ${slug})`,
+                      )
+                    }
+                  >
+                    {categoryLabel(slug)}
+                  </FilterChip>
+                ))}
+              </div>
+            )
+          }
+        >
+          There&apos;s no &ldquo;{category}&rdquo; category. Pick one of the store&apos;s categories:
+        </ToolNotice>
+      );
+    }
+    return <ToolNotice>Product search is unavailable right now. Please try again shortly.</ToolNotice>;
   }
-  if (output.count === 0) return null;
+  if (output.count === 0) {
+    const page = invocation.input.page ?? 1;
+    return (
+      <ToolNotice
+        action={
+          onFilter &&
+          category && (
+            <FilterChip
+              disabled={disabled}
+              onClick={() =>
+                onFilter(`Search all categories${query ? ` for "${query}"` : ""} (no category filter)`)
+              }
+            >
+              Search all categories
+            </FilterChip>
+          )
+        }
+      >
+        {page > 1
+          ? "No more products to show."
+          : `No products match${query ? ` "${query}"` : ""}${category ? ` in ${categoryLabel(category)}` : ""}.`}
+      </ToolNotice>
+    );
+  }
 
   const shown = expanded ? output.products : output.products.slice(0, MAX_LIST_ITEMS);
   const hidden = output.products.length - shown.length;
-  const query = invocation.input.query;
 
   return (
     <div className="flex w-full flex-col gap-2">
@@ -253,7 +337,13 @@ function StockBadge({ stock }: { stock: { available: number; inStock: boolean; l
 export function AgentProductCard({ invocation }: { invocation: ProductDetailsInvocation }) {
   if (isRunning(invocation.state)) {
     return (
-      <LoadingBlock label="Loading product details…">
+      <LoadingBlock
+        label={
+          invocation.input?.productId
+            ? `Loading details for ${invocation.input.productId}…`
+            : "Loading product details…"
+        }
+      >
         <div className="overflow-hidden rounded-lg border">
           <Skeleton className="aspect-[4/3] w-full rounded-none" />
           <div className="flex flex-col gap-2 p-4">
@@ -272,7 +362,13 @@ export function AgentProductCard({ invocation }: { invocation: ProductDetailsInv
 
   const output = invocation.output;
   if (!output.ok) {
-    return output.notFound ? null : <ToolNotice>Product details are unavailable right now.</ToolNotice>;
+    return (
+      <ToolNotice>
+        {output.notFound
+          ? `We couldn't find a product called "${invocation.input.productId}".`
+          : "Product details are unavailable right now. Please try again shortly."}
+      </ToolNotice>
+    );
   }
   return (
     <ProductDetails
@@ -483,9 +579,11 @@ export function AgentCategoryTiles({ invocation }: { invocation: GetAllCategorie
   if (invocation.state !== "output-available") return null;
 
   const output = invocation.output;
-  if (!output.ok) return <ToolNotice>Categories are unavailable right now.</ToolNotice>;
+  if (!output.ok) {
+    return <ToolNotice>Categories are unavailable right now. Please try again shortly.</ToolNotice>;
+  }
   const categories = output.categories.filter((c) => c.productCount > 0);
-  if (categories.length === 0) return null;
+  if (categories.length === 0) return <ToolNotice>The store has no categories with products right now.</ToolNotice>;
 
   return (
     <ul className="grid w-full grid-cols-2 gap-2 sm:grid-cols-3" aria-label="Shop by category">
@@ -594,7 +692,10 @@ function CardSkeleton({ label }: { label: string }) {
 }
 
 export function AgentOrderCard({ invocation }: { invocation: OrderDetailsInvocation }) {
-  if (isRunning(invocation.state)) return <CardSkeleton label="Looking up your order…" />;
+  if (isRunning(invocation.state)) {
+    const id = invocation.input?.orderId;
+    return <CardSkeleton label={id ? `Looking up order ${id}…` : "Looking up your order…"} />;
+  }
   if (invocation.state === "output-error") {
     return <ToolNotice>The order lookup didn&apos;t finish.</ToolNotice>;
   }
@@ -641,7 +742,18 @@ export function AgentOrderCard({ invocation }: { invocation: OrderDetailsInvocat
 }
 
 export function AgentReturnCard({ invocation }: { invocation: ReturnOrderInvocation }) {
-  if (isRunning(invocation.state)) return <CardSkeleton label="Filing your return…" />;
+  if (isRunning(invocation.state)) {
+    const id = invocation.input?.orderId;
+    return (
+      <CardSkeleton
+        label={
+          id
+            ? `Filing the return for order ${id}: checking the order, notifying you, pre-authorizing the refund…`
+            : "Filing your return…"
+        }
+      />
+    );
+  }
   if (invocation.state === "output-error") {
     return <ToolNotice>The return wasn&apos;t filed. Please try again.</ToolNotice>;
   }
