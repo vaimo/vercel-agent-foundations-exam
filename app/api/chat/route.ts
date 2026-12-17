@@ -1,16 +1,25 @@
-/**
- * This is where the chat API route will live.
- *
- * During the workshop you'll wire this up to the agent in `lib/agent.ts`
- * using `createAgentUIStreamResponse` from the AI SDK. The chat panel in
- * `components/agent-chat.tsx` posts here once you swap its placeholder
- * `useState` for `useChat`.
- *
- * Workshop docs: https://ship-sf-agent-foundations-docs.vercel.app/docs/chat-agent
- */
+import { createAgentUIStreamResponse, type UIMessage } from "ai";
+import { shoppingAgent } from "@/lib/agent";
 
-export const POST = async () =>
-  new Response(
-    "Not implemented yet — finish the chat-agent workshop step to enable this route.",
-    { status: 501 },
-  );
+export const maxDuration = 60;
+
+export async function POST(req: Request) {
+  let messages: UIMessage[];
+  try {
+    const body = (await req.json()) as { messages?: unknown };
+    if (!Array.isArray(body.messages)) throw new Error("messages missing");
+    messages = body.messages as UIMessage[];
+  } catch {
+    return Response.json({ error: "Invalid chat request." }, { status: 400 });
+  }
+
+  return createAgentUIStreamResponse({
+    agent: shoppingAgent,
+    uiMessages: messages,
+    // Never forward raw provider/server errors (they can contain config details).
+    onError: (error) => {
+      console.error("[chat] stream error:", error);
+      return "Sorry, something went wrong on our side. Please try again.";
+    },
+  });
+}
