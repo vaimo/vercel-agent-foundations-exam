@@ -1,11 +1,285 @@
+import { tool } from "ai";
+import { z } from "zod";
+import {
+  ApiRequestError,
+  createReturn,
+  getCategories,
+  getOrder,
+  getProductById,
+  getProductStock,
+  getProducts,
+  notifyReturnInProcess,
+  preauthorizeRefund,
+} from "@/lib/api";
+import type { Order, OrderItem, Product } from "@/lib/types";
+
 /**
- * This is where the tools for your agent will live.
- *
- * During the workshop you'll define tools in this file that your agents
- * will choose to run depending on the question or request that is made
- * to them.
- *
- * Workshop docs: https://ship-sf-agent-foundations-docs.vercel.app/docs/tools
+ * Shopping agent tools. Every tool:
+ * - validates its input with zod (the model sees the schema and descriptions),
+ * - calls the server-only store API helpers (the bypass secret never leaves
+ *   the server and is never part of a tool result),
+ * - returns `{ ok: false, error }` with a short, customer-safe message instead
+ *   of throwing, so the agent can explain failures instead of inventing results.
  */
 
-export {};
+type ToolError = { ok: false; error: string; notFound?: boolean };
+
+function toToolError(err: unknown, what: string): ToolError {
+  if (err instanceof ApiRequestError) {
+    if (err.status === 404) {
+      return { ok: false, notFound: true, error: `${what} was not found.` };
+    }
+    if (err.status === 400 || err.status === 422 || err.status === 409) {
+      // Validation/business-rule messages from the store API are safe to relay.
+      return { ok: false, error: err.message };
+    }
+  }
+  console.error(`[tools] ${what} failed:`, err);
+  return {
+    ok: false,
+    error: "The store service is unavailable right now. Please try again shortly.",
+  };
+}
+
+function summarizeProduct(p: Product) {
+  return {
+    id: p.id,
+    slug: p.slug,
+    name: p.name,
+    description: p.description,
+    price: p.price,
+    currency: p.currency,
+    category: p.category,
+    image: p.images[0] ?? null,
+    url: `/products/${p.slug}`,
+  };
+}
+
+// The order API embeds the product on each line; the shared type omits it.
+type OrderItemWithProduct = OrderItem & { product?: Product };
+
+function summarizeOrder(order: Order) {
+  return {
+    id: order.id,
+    status: order.status,
+    createdAt: order.createdAt,
+    currency: order.currency,
+    subtotal: order.subtotal,
+    tax: order.tax,
+    total: order.total,
+    // Customer email is deliberately left out: the chat is anonymous.
+    items: (order.items as OrderItemWithProduct[]).map((i) => ({
+      productId: i.productId,
+      name: i.product?.name ?? i.productId,
+      slug: i.product?.slug ?? null,
+      image: i.product?.images[0] ?? null,
+      quantity: i.quantity,
+      unitPrice: i.unitPrice,
+      lineTotal: i.lineTotal,
+    })),
+  };
+}
+
+const orderIdSchema = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z0-9_-]{1,64}$/, "Order IDs contain only letters, numbers, - and _.")
+  .describe("The order ID exactly as the customer gave it, e.g. 11111.");
+
+export const searchProducts = tool({
+  description:
+    "Search the store catalog. Use for any question about what the store sells, recommendations, or finding a product by name, type, or color. Returns product summaries (prices in integer cents).",
+  inputSchema: z.object({
+    query: z
+      .string()
+      .trim()
+      .max(100)
+      .optional()
+      .describe("Free-text search terms, e.g. 'hoodie' or 'water bottle'. Omit to browse."),
+    category: z
+      .string()
+      .trim()
+      .max(50)
+      .optional()
+      .describe("Category slug from listCategories. Only set when the customer clearly wants one category."),
+    limit: z.number().int().min(1).max(20).default(8),
+  }),
+  execute: async ({ query, category, limit }) => {
+    try {
+      const products = await getProducts({
+        search: query || undefined,
+        category: category || undefined,
+        limit,
+      });
+      return { ok: true as const, count: products.length, products: products.map(summarizeProduct) };
+    } catch (err) {
+      return toToolError(err, "The product search");
+    }
+  },
+});
+
+export const listCategories = tool({
+  description:
+    "List the store's product categories with product counts. Use to answer what kinds of products exist and to find a valid category slug before searchProducts.",
+  inputSchema: z.object({}),
+  execute: async () => {
+    try {
+      const categories = await getCategories();
+      return {
+        ok: true as const,
+        categories: categories.map((c) => ({ slug: c.slug, name: c.name, productCount: c.productCount })),
+      };
+    } catch (err) {
+      return toToolError(err, "The category list");
+    }
+  },
+});
+
+export const getProductDetails = tool({
+  description:
+    "Get full details and live stock for one product by ID or slug (from searchProducts). Use when the customer asks about a specific item: description, price, images, tags, or availability.",
+  inputSchema: z.object({
+    productId: z
+      .string()
+      .trim()
+      .min(1)
+      .max(100)
+      .describe("The product id or slug, e.g. 'hoodie_001' or 'black-pullover-hoodie'."),
+  }),
+  execute: async ({ productId }) => {
+    try {
+      const product = await getProductById(productId);
+      // Stock is best-effort: product facts are still useful if it fails.
+      const stock = await getProductStock(product.id).catch(() => null);
+      return {
+        ok: true as const,
+        product: {
+          ...summarizeProduct(product),
+          images: product.images,
+          tags: product.tags,
+        },
+        stock: stock
+          ? { available: stock.stock, inStock: stock.inStock, lowStock: stock.lowStock }
+          : null,
+      };
+    } catch (err) {
+      return toToolError(err, `Product "${productId}"`);
+    }
+  },
+});
+
+export const getOrderDetails = tool({
+  description:
+    "Look up an order by its ID: status, date, items, and totals (integer cents). Use before discussing or returning an order. Never guess order contents.",
+  inputSchema: z.object({ orderId: orderIdSchema }),
+  execute: async ({ orderId }) => {
+    try {
+      return { ok: true as const, order: summarizeOrder(await getOrder(orderId)) };
+    } catch (err) {
+      return toToolError(err, `Order ${orderId}`);
+    }
+  },
+});
+
+export const requestReturn = tool({
+  description:
+    "File a return for an order. Only call after you have looked up the order with getOrderDetails, told the customer which items will be returned, and they confirmed. Returns the whole order unless specific items are given.",
+  inputSchema: z.object({
+    orderId: orderIdSchema,
+    reason: z
+      .string()
+      .trim()
+      .min(5, "Please give a short reason for the return.")
+      .max(500)
+      .describe("The customer's reason for the return, in their words."),
+    items: z
+      .array(
+        z.object({
+          productId: z.string().trim().min(1).max(100),
+          quantity: z.number().int().min(1).max(100),
+        }),
+      )
+      .min(1)
+      .max(50)
+      .optional()
+      .describe("Specific items to return. Omit to return every item in the order."),
+  }),
+  execute: async ({ orderId, reason, items }) => {
+    let order: Order;
+    try {
+      order = await getOrder(orderId);
+    } catch (err) {
+      return toToolError(err, `Order ${orderId}`);
+    }
+
+    if (order.status === "cancelled" || order.status === "pending") {
+      return {
+        ok: false as const,
+        error: `Order ${orderId} is ${order.status}, so it can't be returned.`,
+      };
+    }
+
+    // Validate requested items against what was actually ordered.
+    const ordered = new Map(order.items.map((i) => [i.productId, i.quantity]));
+    const toReturn =
+      items ?? order.items.map((i) => ({ productId: i.productId, quantity: i.quantity }));
+    for (const item of toReturn) {
+      const max = ordered.get(item.productId);
+      if (max === undefined) {
+        return { ok: false as const, error: `Product ${item.productId} is not part of order ${orderId}.` };
+      }
+      if (item.quantity > max) {
+        return {
+          ok: false as const,
+          error: `Order ${orderId} only has ${max} of ${item.productId}; can't return ${item.quantity}.`,
+        };
+      }
+    }
+
+    const isFullReturn = order.items.every(
+      (o) => toReturn.find((r) => r.productId === o.productId)?.quantity === o.quantity,
+    );
+
+    try {
+      const filed = await createReturn({ orderId: order.id, items: toReturn, reason });
+      // Follow-ups are best-effort: the return is already filed if these fail.
+      const [refund] = await Promise.allSettled([
+        preauthorizeRefund(order.id),
+        notifyReturnInProcess(order.id),
+      ]);
+      const names = new Map(
+        (order.items as OrderItemWithProduct[]).map((i) => [i.productId, i.product?.name ?? i.productId]),
+      );
+      return {
+        ok: true as const,
+        return: {
+          id: filed.id,
+          orderId: filed.orderId,
+          status: filed.status,
+          items: filed.items.map((i) => ({ ...i, name: names.get(i.productId) ?? i.productId })),
+          reason: filed.reason,
+          createdAt: filed.createdAt,
+        },
+        // The preauthorization always covers the whole order, so only quote
+        // an amount when the whole order is being returned.
+        refund:
+          refund.status === "fulfilled" && isFullReturn
+            ? { preauthorized: true, amount: refund.value.amount, currency: refund.value.currency }
+            : {
+                preauthorized: refund.status === "fulfilled",
+                note: "The refund amount will be confirmed when the return is processed.",
+              },
+      };
+    } catch (err) {
+      return toToolError(err, "Filing the return");
+    }
+  },
+});
+
+export const shoppingTools = {
+  searchProducts,
+  listCategories,
+  getProductDetails,
+  getOrderDetails,
+  requestReturn,
+};
