@@ -51,6 +51,7 @@ const SUGGESTIONS = [
   "Browse all products",
   "Show me black mugs",
   "Is the black hoodie in stock?",
+  "Do you have the Black Bucket Hat?",
   "What's in order 11111?",
   "I'd like to return an order",
 ];
