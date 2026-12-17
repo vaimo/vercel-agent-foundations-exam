@@ -58,7 +58,7 @@ function summarizeProduct(p: Product) {
 // The order API embeds the product on each line; the shared type omits it.
 type OrderItemWithProduct = OrderItem & { product?: Product };
 
-function summarizeOrder(order: Order) {
+export function summarizeOrder(order: Order) {
   return {
     id: order.id,
     status: order.status,
@@ -183,6 +183,23 @@ export const getOrderDetails = tool({
   },
 });
 
+/**
+ * Client-side (human-in-the-loop) tool: it has no `execute`, so the agent
+ * pauses while the chat shows a return form. The shopper's selection comes
+ * back as this tool's output via `addToolOutput`, and the agent resumes.
+ */
+export const selectReturnItems = tool({
+  description:
+    "Show the customer a form to choose which items of an order to return, how many, and why. Call after getOrderDetails succeeded for that order, unless the customer already named the items and reason. The result is the customer's selection, or submitted: false if they cancelled.",
+  inputSchema: z.object({ orderId: orderIdSchema }),
+  outputSchema: z.object({
+    submitted: z.boolean(),
+    orderId: z.string(),
+    items: z.array(z.object({ productId: z.string(), quantity: z.number().int().min(1) })),
+    reason: z.string(),
+  }),
+});
+
 export const requestReturn = tool({
   description:
     "File a return for an order. Only call after you have looked up the order with getOrderDetails, told the customer which items will be returned, and they confirmed. Returns the whole order unless specific items are given.",
@@ -291,5 +308,6 @@ export const shoppingTools = {
   listCategories,
   getProductDetails,
   getOrderDetails,
+  selectReturnItems,
   requestReturn,
 };

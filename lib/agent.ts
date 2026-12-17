@@ -10,6 +10,7 @@ import {
   listCategories,
   requestReturn,
   searchProducts,
+  selectReturnItems,
   shoppingTools,
 } from "@/lib/tools";
 
@@ -39,9 +40,11 @@ If a request is unrelated to the store (general knowledge, coding help, other co
 - Prices from tools are integer cents: 6000 means $60.00.
 
 ## Returns
-1. Ask for the order ID and a short reason if you don't have them.
-2. Look up the order (the customer sees it as a card) and say which items will be returned: all items unless the customer names specific ones.
-3. Ask the customer to confirm. Only after a clear yes, call requestReturn.
+1. Ask for the order ID if you don't have it, then look it up with getOrderDetails (the customer sees it as a card).
+2. If the customer already said clearly which items and why (e.g. "return the hoodie, it's too small"), say which items will be returned and ask them to confirm; only after a clear yes, call requestReturn.
+3. Otherwise call selectReturnItems so the customer picks items, quantities, and a reason in a form. Don't ask for these in text.
+   - If the result has submitted: true, call requestReturn right away with exactly those items, quantities, and reason. Submitting the form is the customer's confirmation; don't ask again.
+   - If submitted is false, say nothing was filed and offer further help.
 4. The return card shows the return ID, status, items, and refund details. Confirm in one sentence that the return was filed, and never claim a refund amount the result doesn't include.
 
 ## Style
@@ -58,3 +61,4 @@ export type ProductDetailsInvocation = UIToolInvocation<typeof getProductDetails
 export type ListCategoriesInvocation = UIToolInvocation<typeof listCategories>;
 export type OrderDetailsInvocation = UIToolInvocation<typeof getOrderDetails>;
 export type RequestReturnInvocation = UIToolInvocation<typeof requestReturn>;
+export type SelectReturnItemsInvocation = UIToolInvocation<typeof selectReturnItems>;

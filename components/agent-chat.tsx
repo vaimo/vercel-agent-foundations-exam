@@ -2,7 +2,13 @@
 
 import { useState } from "react";
 import { useChat } from "@ai-sdk/react";
-import { DefaultChatTransport, isToolUIPart, type DynamicToolUIPart, type ToolUIPart } from "ai";
+import {
+  DefaultChatTransport,
+  isToolUIPart,
+  lastAssistantMessageIsCompleteWithToolCalls,
+  type DynamicToolUIPart,
+  type ToolUIPart,
+} from "ai";
 import { AlertCircle, Check, ShoppingBag } from "lucide-react";
 import {
   Conversation,
@@ -35,6 +41,8 @@ import {
   AgentProductList,
   AgentReturnCard,
 } from "@/components/agent-tool-cards";
+import { AgentReturnForm } from "@/components/agent-return-form";
+import type { ReturnFormOrder } from "@/lib/order-actions";
 
 // One starter per capability: categories, search, product details,
 // order lookup, and returns.
@@ -64,10 +72,29 @@ function ToolStatus({ part }: { part: ToolUIPart | DynamicToolUIPart }) {
 export function AgentChat() {
   const [input, setInput] = useState("");
 
-  const { messages, sendMessage, status, stop, error, regenerate } =
+  const { messages, sendMessage, status, stop, error, regenerate, addToolOutput } =
     useChat<ShoppingAgentUIMessage>({
       transport: new DefaultChatTransport({ api: "/api/chat" }),
+      // Resume the agent once the shopper answers a client-side tool (the return form).
+      sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls,
     });
+
+  /** Latest order summary the agent already looked up in this conversation. */
+  const findOrder = (orderId: string): ReturnFormOrder | undefined => {
+    for (let mi = messages.length - 1; mi >= 0; mi--) {
+      for (const part of messages[mi].parts) {
+        if (
+          part.type === "tool-getOrderDetails" &&
+          part.state === "output-available" &&
+          part.output.ok &&
+          part.output.order.id === orderId
+        ) {
+          return part.output.order;
+        }
+      }
+    }
+    return undefined;
+  };
 
   const busy = status === "submitted" || status === "streaming";
 
@@ -110,6 +137,23 @@ export function AgentChat() {
                         return <AgentOrderCard key={key} invocation={p} />;
                       case "tool-requestReturn":
                         return <AgentReturnCard key={key} invocation={p} />;
+                      case "tool-selectReturnItems": {
+                        const orderId = p.input?.orderId;
+                        return (
+                          <AgentReturnForm
+                            key={key}
+                            invocation={p}
+                            knownOrder={orderId ? findOrder(orderId) : undefined}
+                            onSubmit={(selection) =>
+                              addToolOutput({
+                                tool: "selectReturnItems",
+                                toolCallId: p.toolCallId,
+                                output: selection,
+                              })
+                            }
+                          />
+                        );
+                      }
                     }
                     if (isToolUIPart(p)) {
                       return <ToolStatus key={key} part={p} />;
