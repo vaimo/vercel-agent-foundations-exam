@@ -22,9 +22,11 @@ import {
   Footprints,
   GraduationCap,
   Milk,
+  Minus,
   Monitor,
   NotebookPen,
   Package,
+  Plus,
   Receipt,
   RotateCcw,
   Shirt,
@@ -245,12 +247,10 @@ function StockBadge({ stock }: { stock: { available: number; inStock: boolean; l
   if (!stock) return <Badge variant="outline">Availability unknown</Badge>;
   if (!stock.inStock) return <Badge variant="destructive">Out of stock</Badge>;
   if (stock.lowStock) return <Badge variant="secondary">Only {stock.available} left</Badge>;
-  return <Badge variant="secondary">In stock</Badge>;
+  return <Badge variant="secondary">In stock · {stock.available} available</Badge>;
 }
 
 export function AgentProductCard({ invocation }: { invocation: ProductDetailsInvocation }) {
-  const { addToCart, openCart } = useCart();
-
   if (isRunning(invocation.state)) {
     return (
       <LoadingBlock label="Loading product details…">
@@ -274,9 +274,37 @@ export function AgentProductCard({ invocation }: { invocation: ProductDetailsInv
   if (!output.ok) {
     return output.notFound ? null : <ToolNotice>Product details are unavailable right now.</ToolNotice>;
   }
+  return (
+    <ProductDetails
+      headingId={`agent-product-${invocation.toolCallId}`}
+      product={output.product}
+      stock={output.stock}
+    />
+  );
+}
 
-  const { product, stock } = output;
+type DetailsOutput = Extract<NonNullable<ProductDetailsInvocation["output"]>, { ok: true }>;
+
+function ProductDetails({
+  headingId,
+  product,
+  stock,
+}: {
+  headingId: string;
+  product: DetailsOutput["product"];
+  stock: DetailsOutput["stock"];
+}) {
+  const { addToCart, openCart } = useCart();
+  const [imageIndex, setImageIndex] = useState(0);
+  const [quantity, setQuantity] = useState(1);
+
   const canBuy = stock?.inStock ?? false;
+  // Quantity is capped by live stock, the only purchase option the store has.
+  const maxQty = canBuy && stock ? Math.max(1, stock.available) : 1;
+  const qty = Math.min(quantity, maxQty);
+  const images = product.images.length > 0 ? product.images : product.image ? [product.image] : [];
+  const mainImage = images[imageIndex] ?? images[0];
+
   const cartProduct: Product = {
     id: product.id,
     name: product.name,
@@ -294,12 +322,12 @@ export function AgentProductCard({ invocation }: { invocation: ProductDetailsInv
   return (
     <article
       className="w-full overflow-hidden rounded-lg border border-border bg-card"
-      aria-labelledby={`agent-product-${invocation.toolCallId}`}
+      aria-labelledby={headingId}
     >
       <div className="relative aspect-[4/3] bg-secondary">
-        {product.image && (
+        {mainImage && (
           <Image
-            src={product.image}
+            src={mainImage}
             alt={product.name}
             fill
             sizes="(min-width: 768px) 28rem, 90vw"
@@ -307,17 +335,38 @@ export function AgentProductCard({ invocation }: { invocation: ProductDetailsInv
           />
         )}
       </div>
+      {images.length > 1 && (
+        <div className="flex gap-2 px-4 pt-3" role="group" aria-label="Product images">
+          {images.map((src, i) => (
+            <button
+              key={src}
+              type="button"
+              onClick={() => setImageIndex(i)}
+              aria-label={`Show image ${i + 1} of ${images.length}`}
+              aria-pressed={i === imageIndex}
+              className="relative size-12 overflow-hidden rounded-md border border-border bg-secondary aria-pressed:border-foreground"
+            >
+              <Image src={src} alt="" fill sizes="48px" className="object-cover" />
+            </button>
+          ))}
+        </div>
+      )}
       <div className="flex flex-col gap-3 p-4">
         <div className="flex items-start justify-between gap-3">
-          <h3 id={`agent-product-${invocation.toolCallId}`} className="text-sm font-medium">
-            {product.name}
-          </h3>
+          <div className="min-w-0">
+            <h3 id={headingId} className="text-sm font-medium">
+              {product.name}
+            </h3>
+            <Link
+              href={searchHref(undefined, product.category)}
+              className="text-xs capitalize text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            >
+              {categoryLabel(product.category)}
+            </Link>
+          </div>
           <span className="shrink-0 text-sm font-medium">
             {formatPrice(product.price, product.currency)}
           </span>
-        </div>
-        <div>
-          <StockBadge stock={stock} />
         </div>
         <p className="text-sm text-muted-foreground">{product.description}</p>
         {product.tags.length > 0 && (
@@ -331,17 +380,61 @@ export function AgentProductCard({ invocation }: { invocation: ProductDetailsInv
             ))}
           </ul>
         )}
+
+        <section
+          className="flex flex-wrap items-center justify-between gap-3 border-t pt-3"
+          aria-label="Options"
+        >
+          <StockBadge stock={stock} />
+          {canBuy && (
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-muted-foreground" id={`${headingId}-qty`}>
+                Qty
+              </span>
+              <div className="flex items-center gap-1" role="group" aria-labelledby={`${headingId}-qty`}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="size-7"
+                  onClick={() => setQuantity(Math.max(1, qty - 1))}
+                  disabled={qty <= 1}
+                  aria-label="Decrease quantity"
+                >
+                  <Minus className="size-3.5" />
+                </Button>
+                <span className="w-8 text-center text-sm font-medium tabular-nums" aria-live="polite">
+                  {qty}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="size-7"
+                  onClick={() => setQuantity(Math.min(maxQty, qty + 1))}
+                  disabled={qty >= maxQty}
+                  aria-label="Increase quantity"
+                >
+                  <Plus className="size-3.5" />
+                </Button>
+              </div>
+            </div>
+          )}
+        </section>
+
         <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
             disabled={!canBuy}
             onClick={() => {
-              addToCart(cartProduct, 1);
+              addToCart(cartProduct, qty);
               openCart();
             }}
           >
             <ShoppingCart className="size-4" aria-hidden="true" />
-            {canBuy ? "Add to cart" : "Unavailable"}
+            {canBuy
+              ? `Add ${qty > 1 ? `${qty} ` : ""}to cart · ${formatPrice(product.price * qty, product.currency)}`
+              : "Unavailable"}
           </Button>
           <Button size="sm" variant="outline" asChild>
             <Link href={product.url}>View product</Link>
