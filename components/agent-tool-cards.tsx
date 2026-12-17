@@ -37,10 +37,10 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatPrice } from "@/lib/format";
 import type {
-  ListCategoriesInvocation,
+  GetAllCategoriesInvocation,
   OrderDetailsInvocation,
   ProductDetailsInvocation,
-  RequestReturnInvocation,
+  ReturnOrderInvocation,
   SearchProductsInvocation,
 } from "@/lib/agent";
 import type { Product } from "@/lib/types";
@@ -367,7 +367,7 @@ const CATEGORY_ICONS: Record<string, LucideIcon> = {
   books: BookOpen,
 };
 
-export function AgentCategoryTiles({ invocation }: { invocation: ListCategoriesInvocation }) {
+export function AgentCategoryTiles({ invocation }: { invocation: GetAllCategoriesInvocation }) {
   if (isRunning(invocation.state)) {
     return (
       <LoadingBlock label="Loading categories…">
@@ -542,7 +542,7 @@ export function AgentOrderCard({ invocation }: { invocation: OrderDetailsInvocat
   );
 }
 
-export function AgentReturnCard({ invocation }: { invocation: RequestReturnInvocation }) {
+export function AgentReturnCard({ invocation }: { invocation: ReturnOrderInvocation }) {
   if (isRunning(invocation.state)) return <CardSkeleton label="Filing your return…" />;
   if (invocation.state === "output-error") {
     return <ToolNotice>The return wasn&apos;t filed. Please try again.</ToolNotice>;
@@ -572,6 +572,22 @@ export function AgentReturnCard({ invocation }: { invocation: RequestReturnInvoc
         </div>
         <StatusBadge status={filed.status} />
       </header>
+      <ul className="mb-3 flex flex-col gap-1 text-xs text-muted-foreground" aria-label="Return steps completed">
+        {[
+          [output.steps.orderFound, "Order found"],
+          [output.steps.customerNotified, "Confirmation sent to you"],
+          [output.steps.refundPreauthorized, "Refund pre-authorized"],
+          [output.steps.returnFiled, "Return filed"],
+        ].map(([done, label]) => (
+          <li key={String(label)} className="flex items-center gap-2">
+            <CircleCheck
+              className={done ? "size-3.5 text-foreground" : "size-3.5 opacity-40"}
+              aria-hidden="true"
+            />
+            {label}
+          </li>
+        ))}
+      </ul>
       <LineItems items={filed.items} label="Items being returned" />
       <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 border-t pt-3 text-sm">
         <dt className="text-muted-foreground">Reason</dt>

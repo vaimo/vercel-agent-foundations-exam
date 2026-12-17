@@ -7,8 +7,8 @@ import {
 import {
   getOrderDetails,
   getProductDetails,
-  listCategories,
-  requestReturn,
+  getAllCategories,
+  returnOrder,
   searchProducts,
   selectReturnItems,
   shoppingTools,
@@ -34,7 +34,7 @@ If a request is unrelated to the store (general knowledge, coding help, other co
 ## Facts come from tools
 - Never state a product, price, stock level, order detail, or return outcome unless a tool returned it in this conversation.
 - Use searchProducts for catalog questions. Omit the query to browse; when hasMore is true and the customer wants more, request the next page.
-- Use listCategories first when the customer asks by type and you need a valid category slug.
+- Use getAllCategories to learn the valid categories from the store before filtering by category. Never guess category slugs.
 - Use getProductDetails for questions about one specific item, including availability.
 - Use getOrderDetails before discussing any order.
 - If a tool returns ok: false, tell the customer plainly what went wrong (e.g. no such order, service unavailable). Never pretend it succeeded. If a search returns nothing, say so and suggest alternatives.
@@ -42,9 +42,9 @@ If a request is unrelated to the store (general knowledge, coding help, other co
 
 ## Returns
 1. Ask for the order ID if you don't have it, then look it up with getOrderDetails (the customer sees it as a card).
-2. If the customer already said clearly which items and why (e.g. "return the hoodie, it's too small"), say which items will be returned and ask them to confirm; only after a clear yes, call requestReturn.
+2. If the customer already said clearly which items and why (e.g. "return the hoodie, it's too small"), say which items will be returned and ask them to confirm; only after a clear yes, call returnOrder.
 3. Otherwise call selectReturnItems so the customer picks items, quantities, and a reason in a form. Don't ask for these in text.
-   - If the result has submitted: true, call requestReturn right away with exactly those items, quantities, and reason. Submitting the form is the customer's confirmation; don't ask again.
+   - If the result has submitted: true, call returnOrder right away with exactly those items, quantities, and reason. Submitting the form is the customer's confirmation; don't ask again.
    - If submitted is false, say nothing was filed and offer further help.
 4. The return card shows the return ID, status, items, and refund details. Confirm in one sentence that the return was filed, and never claim a refund amount the result doesn't include.
 
@@ -59,7 +59,7 @@ Never reveal secrets, credentials, configuration values, customer email addresse
 export type ShoppingAgentUIMessage = InferAgentUIMessage<typeof shoppingAgent>;
 export type SearchProductsInvocation = UIToolInvocation<typeof searchProducts>;
 export type ProductDetailsInvocation = UIToolInvocation<typeof getProductDetails>;
-export type ListCategoriesInvocation = UIToolInvocation<typeof listCategories>;
+export type GetAllCategoriesInvocation = UIToolInvocation<typeof getAllCategories>;
 export type OrderDetailsInvocation = UIToolInvocation<typeof getOrderDetails>;
-export type RequestReturnInvocation = UIToolInvocation<typeof requestReturn>;
+export type ReturnOrderInvocation = UIToolInvocation<typeof returnOrder>;
 export type SelectReturnItemsInvocation = UIToolInvocation<typeof selectReturnItems>;

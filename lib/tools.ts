@@ -11,7 +11,7 @@ import {
   notifyReturnInProcess,
   preauthorizeRefund,
 } from "@/lib/api";
-import type { Order, OrderItem, Product } from "@/lib/types";
+import type { Order, OrderItem, Product, RefundPreauthorization, Return } from "@/lib/types";
 
 /**
  * Shopping agent tools. Every tool:
@@ -101,7 +101,7 @@ export const searchProducts = tool({
       .trim()
       .max(50)
       .optional()
-      .describe("Category slug from listCategories. Only set when the customer clearly wants one category."),
+      .describe("Category slug from getAllCategories. Only set when the customer clearly wants one category."),
     limit: z.number().int().min(1).max(20).default(8),
     page: z
       .number()
@@ -135,7 +135,7 @@ export const searchProducts = tool({
   },
 });
 
-export const listCategories = tool({
+export const getAllCategories = tool({
   description:
     "List the store's product categories with product counts. Use to answer what kinds of products exist and to find a valid category slug before searchProducts.",
   inputSchema: z.object({}),
@@ -217,9 +217,9 @@ export const selectReturnItems = tool({
   }),
 });
 
-export const requestReturn = tool({
+export const returnOrder = tool({
   description:
-    "File a return for an order. Only call after you have looked up the order with getOrderDetails, told the customer which items will be returned, and they confirmed. Returns the whole order unless specific items are given.",
+    "Return an order: looks up the order, notifies the customer, pre-authorizes the refund, and files the return. Needs the order ID and the return reason. Returns the whole order unless specific items are given. Only call once the customer has confirmed (or submitted the return form).",
   inputSchema: z.object({
     orderId: orderIdSchema,
     reason: z
@@ -276,55 +276,73 @@ export const requestReturn = tool({
       (o) => toReturn.find((r) => r.productId === o.productId)?.quantity === o.quantity,
     );
 
+    // Store-service sequence: notify the customer, pre-authorize the refund,
+    // then file the return. Each step must succeed before the next runs, and
+    // a failure is reported as-is rather than as a filed return.
     try {
-      const filed = await createReturn({ orderId: order.id, items: toReturn, reason });
-      // Follow-ups are best-effort: the return is already filed if these fail.
-      const [refund] = await Promise.allSettled([
-        preauthorizeRefund(order.id),
-        notifyReturnInProcess(order.id),
-      ]);
-      const products = new Map(
-        (order.items as OrderItemWithProduct[]).map((i) => [i.productId, i.product]),
-      );
-      return {
-        ok: true as const,
-        return: {
-          id: filed.id,
-          orderId: filed.orderId,
-          status: filed.status,
-          items: filed.items.map((i) => {
-            const product = products.get(i.productId);
-            return {
-              ...i,
-              name: product?.name ?? i.productId,
-              slug: product?.slug ?? null,
-              image: product?.images[0] ?? null,
-            };
-          }),
-          reason: filed.reason,
-          createdAt: filed.createdAt,
-        },
-        // The preauthorization always covers the whole order, so only quote
-        // an amount when the whole order is being returned.
-        refund:
-          refund.status === "fulfilled" && isFullReturn
-            ? { preauthorized: true, amount: refund.value.amount, currency: refund.value.currency }
-            : {
-                preauthorized: refund.status === "fulfilled",
-                note: "The refund amount will be confirmed when the return is processed.",
-              },
-      };
+      await notifyReturnInProcess(order.id);
     } catch (err) {
-      return toToolError(err, "Filing the return");
+      return toToolError(err, "Notifying the customer");
     }
+
+    let refund: RefundPreauthorization;
+    try {
+      refund = await preauthorizeRefund(order.id);
+    } catch (err) {
+      const e = toToolError(err, "Pre-authorizing the refund");
+      return { ...e, error: `${e.error} The return was not filed.` };
+    }
+
+    let filed: Return;
+    try {
+      filed = await createReturn({ orderId: order.id, items: toReturn, reason });
+    } catch (err) {
+      const e = toToolError(err, "Filing the return");
+      return {
+        ...e,
+        error: `${e.error} The refund was pre-authorized, but the return was not filed.`,
+      };
+    }
+
+    const products = new Map(
+      (order.items as OrderItemWithProduct[]).map((i) => [i.productId, i.product]),
+    );
+    return {
+      ok: true as const,
+      steps: { orderFound: true, customerNotified: true, refundPreauthorized: true, returnFiled: true },
+      return: {
+        id: filed.id,
+        orderId: filed.orderId,
+        status: filed.status,
+        items: filed.items.map((i) => {
+          const product = products.get(i.productId);
+          return {
+            ...i,
+            name: product?.name ?? i.productId,
+            slug: product?.slug ?? null,
+            image: product?.images[0] ?? null,
+          };
+        }),
+        reason: filed.reason,
+        createdAt: filed.createdAt,
+      },
+      // The pre-authorization covers the whole order, so only quote an amount
+      // when the whole order is being returned.
+      refund: isFullReturn
+        ? { preauthorized: true, amount: refund.amount, currency: refund.currency }
+        : {
+            preauthorized: true,
+            note: "The refund amount will be confirmed when the return is processed.",
+          },
+    };
   },
 });
 
 export const shoppingTools = {
   searchProducts,
-  listCategories,
+  getAllCategories,
   getProductDetails,
   getOrderDetails,
   selectReturnItems,
-  requestReturn,
+  returnOrder,
 };

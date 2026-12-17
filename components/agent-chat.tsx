@@ -141,11 +141,11 @@ export function AgentChat() {
                         );
                       case "tool-getProductDetails":
                         return <AgentProductCard key={key} invocation={p} />;
-                      case "tool-listCategories":
+                      case "tool-getAllCategories":
                         return <AgentCategoryTiles key={key} invocation={p} />;
                       case "tool-getOrderDetails":
                         return <AgentOrderCard key={key} invocation={p} />;
-                      case "tool-requestReturn":
+                      case "tool-returnOrder":
                         return <AgentReturnCard key={key} invocation={p} />;
                       case "tool-selectReturnItems": {
                         const orderId = p.input?.orderId;
