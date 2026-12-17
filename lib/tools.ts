@@ -269,14 +269,27 @@ export const returnOrder = tool({
       .describe("The customer's reason for the return, in their words."),
   }),
   execute: async ({ orderId, reason }) => {
+    // One server log line per step so the sequence is visible in the dev
+    // terminal. Never log the customer's email or any credential.
+    const log = (msg: string) => console.log(`[returnOrder] ${msg}`);
+    const logFailure = (step: string, err: unknown) =>
+      console.log(
+        `[returnOrder] ✗ ${step} failed for order ${orderId}:`,
+        err instanceof ApiRequestError ? `HTTP ${err.status}` : "unexpected error",
+      );
+
+    log(`started for order ${orderId}`);
     let order: Order;
     try {
       order = await getOrder(orderId);
     } catch (err) {
+      logFailure("order lookup", err);
       return toToolError(err, `Order ${orderId}`);
     }
+    log(`✓ order ${order.id} found (${order.status}, ${order.items.length} items)`);
 
     if (order.status === "cancelled" || order.status === "pending") {
+      log(`✗ order ${order.id} is ${order.status}; stopping`);
       return {
         ok: false as const,
         error: `Order ${orderId} is ${order.status}, so it can't be returned.`,
@@ -291,27 +304,35 @@ export const returnOrder = tool({
     try {
       await notifyReturnInProcess(order.id);
     } catch (err) {
+      logFailure("customer notification", err);
       return toToolError(err, "Notifying the customer");
     }
+    log("✓ customer notified");
 
     let refund: RefundPreauthorization;
     try {
       refund = await preauthorizeRefund(order.id);
     } catch (err) {
+      logFailure("refund pre-authorization", err);
       const e = toToolError(err, "Pre-authorizing the refund");
       return { ...e, error: `${e.error} The return was not filed.` };
     }
+
+    log(`✓ refund pre-authorized: ${refund.id} (${refund.amount} ${refund.currency})`);
 
     let filed: Return;
     try {
       filed = await createReturn({ orderId: order.id, items: toReturn, reason });
     } catch (err) {
+      logFailure("filing the return", err);
       const e = toToolError(err, "Filing the return");
       return {
         ...e,
         error: `${e.error} The refund was pre-authorized, but the return was not filed.`,
       };
     }
+
+    log(`✓ return filed: ${filed.id} (${filed.status})`);
 
     const products = new Map(
       (order.items as OrderItemWithProduct[]).map((i) => [i.productId, i.product]),
