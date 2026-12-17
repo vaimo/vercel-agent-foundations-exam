@@ -34,9 +34,13 @@ import {
   AgentProductList,
 } from "@/components/agent-tool-cards";
 
+// One starter per capability: categories, search, product details,
+// order lookup, and returns.
 const SUGGESTIONS = [
-  "What hoodies do you have?",
-  "Show me something for my desk",
+  "What categories do you have?",
+  "Show me black mugs",
+  "Is the black hoodie in stock?",
+  "What's in order 11111?",
   "I'd like to return an order",
 ];
 
@@ -145,7 +149,7 @@ export function AgentChat() {
 
       <div className="flex flex-col gap-3 border-t p-3">
         {messages.length === 0 && (
-          <Suggestions>
+          <Suggestions className="w-full flex-wrap" aria-label="Suggested questions">
             {SUGGESTIONS.map((s) => (
               <Suggestion key={s} suggestion={s} onClick={send} />
             ))}
