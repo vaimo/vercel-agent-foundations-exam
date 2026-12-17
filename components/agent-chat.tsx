@@ -44,10 +44,11 @@ import {
 import { AgentReturnForm } from "@/components/agent-return-form";
 import type { ReturnFormOrder } from "@/lib/order-actions";
 
-// One starter per capability: categories, search, product details,
-// order lookup, and returns.
+// One starter per capability: categories, catalog browsing, text search,
+// product details, order lookup, and returns.
 const SUGGESTIONS = [
   "What categories do you have?",
+  "Browse all products",
   "Show me black mugs",
   "Is the black hoodie in stock?",
   "What's in order 11111?",
@@ -128,7 +129,16 @@ export function AgentChat() {
                     }
                     switch (p.type) {
                       case "tool-searchProducts":
-                        return <AgentProductList key={key} invocation={p} />;
+                        return (
+                          <AgentProductList
+                            key={key}
+                            invocation={p}
+                            onFilter={(text) => {
+                              if (!busy) sendMessage({ text });
+                            }}
+                            disabled={busy}
+                          />
+                        );
                       case "tool-getProductDetails":
                         return <AgentProductCard key={key} invocation={p} />;
                       case "tool-listCategories":

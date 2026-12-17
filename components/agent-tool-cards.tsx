@@ -10,6 +10,7 @@
  */
 import Image from "next/image";
 import Link from "next/link";
+import { useState } from "react";
 import {
   AlertCircle,
   Backpack,
@@ -72,7 +73,71 @@ function LoadingBlock({ label, children }: { label: string; children: React.Reac
 // Product search results
 // ---------------------------------------------------------------------------
 
-export function AgentProductList({ invocation }: { invocation: SearchProductsInvocation }) {
+function searchHref(query?: string, category?: string) {
+  const qs = new URLSearchParams();
+  if (query) qs.set("q", query);
+  if (category) qs.set("category", category);
+  const str = qs.toString();
+  return str ? `/search?${str}` : "/search";
+}
+
+function categoryLabel(slug: string) {
+  const words = slug.replace(/-/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/**
+ * Category chips for narrowing search results. A click sends a follow-up
+ * message, so the agent re-runs searchProducts with the category and the
+ * narrowing stays part of the conversation.
+ */
+function CategoryFilters({
+  products,
+  query,
+  onFilter,
+  disabled,
+}: {
+  products: { category: string }[];
+  query?: string;
+  onFilter: (message: string) => void;
+  disabled?: boolean;
+}) {
+  const counts = new Map<string, number>();
+  for (const p of products) counts.set(p.category, (counts.get(p.category) ?? 0) + 1);
+  const forQuery = query ? ` matching "${query}"` : "";
+
+  if (counts.size < 2) return null;
+
+  return (
+    <div className="flex flex-wrap gap-2" role="group" aria-label="Narrow results by category">
+      {[...counts.entries()].map(([slug, n]) => (
+        <Button
+          key={slug}
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-7 rounded-full px-3 text-xs"
+          disabled={disabled}
+          onClick={() => onFilter(`Show only ${categoryLabel(slug)}${forQuery} (category: ${slug})`)}
+        >
+          {categoryLabel(slug)} <span className="text-muted-foreground">{n}</span>
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+export function AgentProductList({
+  invocation,
+  onFilter,
+  disabled,
+}: {
+  invocation: SearchProductsInvocation;
+  /** Sends a follow-up chat message; omit to hide the filter chips. */
+  onFilter?: (message: string) => void;
+  disabled?: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
   if (isRunning(invocation.state)) {
     return (
       <LoadingBlock label="Searching products…">
@@ -99,11 +164,20 @@ export function AgentProductList({ invocation }: { invocation: SearchProductsInv
   if (!output.ok) return <ToolNotice>Product search is unavailable right now.</ToolNotice>;
   if (output.count === 0) return null;
 
-  const shown = output.products.slice(0, MAX_LIST_ITEMS);
+  const shown = expanded ? output.products : output.products.slice(0, MAX_LIST_ITEMS);
+  const hidden = output.products.length - shown.length;
   const query = invocation.input.query;
 
   return (
     <div className="flex w-full flex-col gap-2">
+      {onFilter && (
+        <CategoryFilters
+          products={output.products}
+          query={query}
+          onFilter={onFilter}
+          disabled={disabled}
+        />
+      )}
       <ul className="flex flex-col gap-2" aria-label="Products found">
         {shown.map((p) => (
           <li key={p.id}>
@@ -135,12 +209,23 @@ export function AgentProductList({ invocation }: { invocation: SearchProductsInv
           </li>
         ))}
       </ul>
-      {output.count > shown.length && (
+      {hidden > 0 && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="self-start"
+          onClick={() => setExpanded(true)}
+        >
+          Show {hidden} more
+        </Button>
+      )}
+      {output.hasMore && (
         <Link
-          href={query ? `/search?q=${encodeURIComponent(query)}` : "/search"}
+          href={searchHref(query, invocation.input.category)}
           className="self-start text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
         >
-          See all {output.count} results
+          See all results
         </Link>
       )}
     </div>

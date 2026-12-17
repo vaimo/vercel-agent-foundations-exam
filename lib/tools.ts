@@ -103,15 +103,32 @@ export const searchProducts = tool({
       .optional()
       .describe("Category slug from listCategories. Only set when the customer clearly wants one category."),
     limit: z.number().int().min(1).max(20).default(8),
+    page: z
+      .number()
+      .int()
+      .min(1)
+      .max(50)
+      .default(1)
+      .describe("Results page, starting at 1. Use page 2, 3, … to keep browsing when hasMore is true."),
   }),
-  execute: async ({ query, category, limit }) => {
+  execute: async ({ query, category, limit, page }) => {
     try {
-      const products = await getProducts({
+      // Fetch everything up to the end of the requested page plus one row,
+      // then slice the page out; the extra row tells us whether more exist.
+      const upTo = await getProducts({
         search: query || undefined,
         category: category || undefined,
-        limit,
+        limit: Math.min(page * limit + 1, 100),
       });
-      return { ok: true as const, count: products.length, products: products.map(summarizeProduct) };
+      const rows = upTo.slice((page - 1) * limit);
+      const products = rows.slice(0, limit);
+      return {
+        ok: true as const,
+        count: products.length,
+        page,
+        hasMore: rows.length > limit,
+        products: products.map(summarizeProduct),
+      };
     } catch (err) {
       return toToolError(err, "The product search");
     }
