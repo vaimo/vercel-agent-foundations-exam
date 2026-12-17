@@ -1,20 +1,17 @@
 "use client";
 
 /**
- * Return form for the client-side `selectReturnItems` tool.
+ * Return form for the client-side `openReturnForm` tool.
  *
- * The agent pauses on that tool call; this card lets the shopper pick items,
- * quantities and a reason, then hands the selection back with `onSubmit`
- * (wired to `addToolOutput`). Order items come from the order already shown
- * in the conversation, or from a server action — never from the model — so
- * the form can't offer items that aren't in the order. The server validates
- * the selection again when the return is filed.
+ * The agent pauses on that tool call; this card collects the order ID and a
+ * reason, then hands them back with `onSubmit` (wired to `addToolOutput`).
+ * The agent then calls `returnOrder`, which looks up the order, notifies the
+ * customer, pre-authorizes the refund, and files the return for the whole
+ * order. Nothing is filed from here.
  */
-import Image from "next/image";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useId, useState } from "react";
 import { AlertCircle, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -25,28 +22,25 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatPrice } from "@/lib/format";
-import type { SelectReturnItemsInvocation } from "@/lib/agent";
-import { getOrderForReturnAction, type ReturnFormOrder } from "@/lib/order-actions";
+import type { OpenReturnFormInvocation } from "@/lib/agent";
 import { RETURN_REASONS, type ReturnReason } from "@/lib/return-reasons";
 
-export type ReturnSelection = {
+export type ReturnFormResult = {
   submitted: boolean;
   orderId: string;
-  items: { productId: string; quantity: number }[];
   reason: string;
 };
 
 type Props = {
-  invocation: SelectReturnItemsInvocation;
-  /** Order summary already in the conversation, if the agent looked it up. */
-  knownOrder?: ReturnFormOrder;
-  onSubmit: (selection: ReturnSelection) => void;
+  invocation: OpenReturnFormInvocation;
+  onSubmit: (result: ReturnFormResult) => void;
 };
 
+// Same rules the server applies to returnOrder's input.
+const ORDER_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const MIN_OTHER_REASON = 5;
 
-export function AgentReturnForm({ invocation, knownOrder, onSubmit }: Props) {
+export function AgentReturnForm({ invocation, onSubmit }: Props) {
   if (invocation.state === "input-streaming") {
     return <FormSkeleton />;
   }
@@ -59,17 +53,11 @@ export function AgentReturnForm({ invocation, knownOrder, onSubmit }: Props) {
     );
   }
   if (invocation.state === "output-available") {
-    return <SubmittedSummary selection={invocation.output} knownOrder={knownOrder} />;
+    return <SubmittedSummary result={invocation.output} />;
   }
   if (invocation.state !== "input-available") return null;
 
-  return (
-    <ReturnFormLoader
-      orderId={invocation.input.orderId}
-      knownOrder={knownOrder}
-      onSubmit={onSubmit}
-    />
-  );
+  return <ReturnForm initialOrderId={invocation.input.orderId ?? ""} onSubmit={onSubmit} />;
 }
 
 function FormSkeleton() {
@@ -77,102 +65,45 @@ function FormSkeleton() {
     <div role="status" aria-label="Preparing the return form…" className="w-full">
       <div className="flex flex-col gap-3 rounded-lg border p-4">
         <Skeleton className="h-4 w-1/3" />
-        <Skeleton className="h-10 w-full" />
-        <Skeleton className="h-10 w-full" />
-        <Skeleton className="h-9 w-1/2" />
+        <Skeleton className="h-9 w-full" />
+        <Skeleton className="h-9 w-full" />
+        <Skeleton className="h-8 w-1/2" />
       </div>
     </div>
   );
 }
 
-function ReturnFormLoader({
-  orderId,
-  knownOrder,
-  onSubmit,
-}: {
-  orderId: string;
-  knownOrder?: ReturnFormOrder;
-  onSubmit: (selection: ReturnSelection) => void;
-}) {
-  const [loaded, setLoaded] = useState<
-    { ok: true; order: ReturnFormOrder } | { ok: false; error: string } | null
-  >(knownOrder ? { ok: true, order: knownOrder } : null);
-
-  useEffect(() => {
-    if (loaded) return;
-    let cancelled = false;
-    getOrderForReturnAction(orderId)
-      .then((result) => !cancelled && setLoaded(result))
-      .catch(() => !cancelled && setLoaded({ ok: false, error: "The order couldn't be loaded right now." }));
-    return () => {
-      cancelled = true;
-    };
-  }, [loaded, orderId]);
-
-  const cancel = () => onSubmit({ submitted: false, orderId, items: [], reason: "" });
-
-  if (!loaded) return <FormSkeleton />;
-  if (!loaded.ok) {
-    return (
-      <div className="flex w-full flex-col items-start gap-2 rounded-lg border p-4 text-sm" role="alert">
-        <span className="flex items-center gap-2">
-          <AlertCircle className="size-4 text-destructive" aria-hidden="true" />
-          {loaded.error}
-        </span>
-        <Button size="sm" variant="outline" onClick={cancel}>
-          Close
-        </Button>
-      </div>
-    );
-  }
-  return <ReturnForm order={loaded.order} onSubmit={onSubmit} onCancel={cancel} />;
-}
-
 function ReturnForm({
-  order,
+  initialOrderId,
   onSubmit,
-  onCancel,
 }: {
-  order: ReturnFormOrder;
-  onSubmit: (selection: ReturnSelection) => void;
-  onCancel: () => void;
+  initialOrderId: string;
+  onSubmit: (result: ReturnFormResult) => void;
 }) {
   const formId = useId();
-  // productId -> selected quantity (absent = not selected)
-  const [selected, setSelected] = useState<Record<string, number>>(() =>
-    order.items.length === 1 ? { [order.items[0].productId]: order.items[0].quantity } : {},
-  );
+  const [orderId, setOrderId] = useState(initialOrderId);
+  const [orderTouched, setOrderTouched] = useState(false);
   const [reason, setReason] = useState<ReturnReason | "">("");
   const [otherReason, setOtherReason] = useState("");
   const [sent, setSent] = useState(false);
 
-  const chosen = Object.entries(selected).map(([productId, quantity]) => ({ productId, quantity }));
+  const trimmedId = orderId.trim();
+  const orderIdValid = ORDER_ID_PATTERN.test(trimmedId);
+  const showOrderError = orderTouched && trimmedId !== "" && !orderIdValid;
   const finalReason = reason === "Other" ? otherReason.trim() : reason;
   const reasonValid = reason !== "" && (reason !== "Other" || finalReason.length >= MIN_OTHER_REASON);
-  const canSubmit = chosen.length > 0 && reasonValid && !sent;
-
-  const refundEstimate = useMemo(
-    () =>
-      order.items.reduce(
-        (sum, item) => sum + (selected[item.productId] ?? 0) * item.unitPrice,
-        0,
-      ),
-    [order.items, selected],
-  );
-
-  const toggle = (productId: string, max: number, checked: boolean) =>
-    setSelected((prev) => {
-      const next = { ...prev };
-      if (checked) next[productId] = max;
-      else delete next[productId];
-      return next;
-    });
+  const canSubmit = orderIdValid && reasonValid && !sent;
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canSubmit) return;
     setSent(true);
-    onSubmit({ submitted: true, orderId: order.id, items: chosen, reason: finalReason });
+    onSubmit({ submitted: true, orderId: trimmedId, reason: finalReason });
+  };
+
+  const cancel = () => {
+    setSent(true);
+    onSubmit({ submitted: false, orderId: trimmedId, reason: "" });
   };
 
   return (
@@ -180,66 +111,40 @@ function ReturnForm({
       onSubmit={submit}
       className="flex w-full flex-col gap-4 rounded-lg border border-border bg-card p-4"
       aria-labelledby={`${formId}-title`}
+      noValidate
     >
       <header className="flex items-center gap-2">
         <RotateCcw className="size-4 text-muted-foreground" aria-hidden="true" />
         <div>
           <h3 id={`${formId}-title`} className="text-sm font-medium">
-            Return items from order {order.id}
+            Return an order
           </h3>
-          <p className="text-xs text-muted-foreground">Choose what to send back and why.</p>
+          <p className="text-xs text-muted-foreground">All items in the order will be returned.</p>
         </div>
       </header>
 
-      <fieldset className="flex min-w-0 flex-col gap-2">
-        <legend className="mb-2 text-xs font-medium text-muted-foreground">Items</legend>
-        {order.items.map((item) => {
-          const checkboxId = `${formId}-${item.productId}`;
-          const isChecked = item.productId in selected;
-          return (
-            <div
-              key={item.productId}
-              className="flex items-center gap-3 rounded-md border border-border p-2 has-[button[data-state=checked]]:border-foreground/30"
-            >
-              <Checkbox
-                id={checkboxId}
-                checked={isChecked}
-                onCheckedChange={(c) => toggle(item.productId, item.quantity, c === true)}
-                disabled={sent}
-              />
-              <div className="relative size-10 shrink-0 overflow-hidden rounded-md bg-secondary">
-                {item.image && <Image src={item.image} alt="" fill sizes="40px" className="object-cover" />}
-              </div>
-              <Label htmlFor={checkboxId} className="min-w-0 flex-1 flex-col items-start gap-0.5 font-normal">
-                <span className="line-clamp-2 w-full text-sm">{item.name}</span>
-                <span className="text-xs text-muted-foreground">
-                  {formatPrice(item.unitPrice, order.currency)} · ordered {item.quantity}
-                </span>
-              </Label>
-              {isChecked && item.quantity > 1 && (
-                <Select
-                  value={String(selected[item.productId])}
-                  onValueChange={(v) =>
-                    setSelected((prev) => ({ ...prev, [item.productId]: Number(v) }))
-                  }
-                  disabled={sent}
-                >
-                  <SelectTrigger size="sm" className="w-16" aria-label={`Quantity of ${item.name} to return`}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Array.from({ length: item.quantity }, (_, i) => i + 1).map((q) => (
-                      <SelectItem key={q} value={String(q)} className="cursor-pointer">
-                        {q}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-            </div>
-          );
-        })}
-      </fieldset>
+      <div className="flex flex-col gap-2">
+        <Label htmlFor={`${formId}-order`} className="text-xs text-muted-foreground">
+          Order ID
+        </Label>
+        <Input
+          id={`${formId}-order`}
+          value={orderId}
+          onChange={(e) => setOrderId(e.currentTarget.value)}
+          onBlur={() => setOrderTouched(true)}
+          placeholder="e.g. 11111"
+          autoComplete="off"
+          maxLength={64}
+          disabled={sent}
+          aria-invalid={showOrderError || undefined}
+          aria-describedby={showOrderError ? `${formId}-order-error` : undefined}
+        />
+        {showOrderError && (
+          <p id={`${formId}-order-error`} className="text-xs text-destructive">
+            Use letters, numbers, dashes or underscores only.
+          </p>
+        )}
+      </div>
 
       <div className="flex flex-col gap-2">
         <Label htmlFor={`${formId}-reason`} className="text-xs text-muted-foreground">
@@ -269,49 +174,27 @@ function ReturnForm({
         )}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
-        <span className="text-xs text-muted-foreground" aria-live="polite">
-          {chosen.length > 0
-            ? `Item value: ${formatPrice(refundEstimate, order.currency)}`
-            : "Select at least one item"}
-        </span>
-        <div className="flex gap-2">
-          <Button type="button" size="sm" variant="ghost" onClick={onCancel} disabled={sent}>
-            Cancel
-          </Button>
-          <Button type="submit" size="sm" disabled={!canSubmit}>
-            Submit return
-          </Button>
-        </div>
+      <div className="flex justify-end gap-2 border-t pt-3">
+        <Button type="button" size="sm" variant="ghost" onClick={cancel} disabled={sent}>
+          Cancel
+        </Button>
+        <Button type="submit" size="sm" disabled={!canSubmit}>
+          Submit return
+        </Button>
       </div>
     </form>
   );
 }
 
-function SubmittedSummary({
-  selection,
-  knownOrder,
-}: {
-  selection: ReturnSelection;
-  knownOrder?: ReturnFormOrder;
-}) {
-  if (!selection.submitted) {
+function SubmittedSummary({ result }: { result: ReturnFormResult }) {
+  if (!result.submitted) {
     return <p className="text-xs text-muted-foreground">Return form closed. Nothing was filed.</p>;
   }
-  const names = new Map(knownOrder?.items.map((i) => [i.productId, i.name]));
   return (
     <div className="w-full rounded-lg border border-dashed border-border p-3 text-sm">
-      <p className="mb-1 text-xs font-medium text-muted-foreground">
-        Return details sent for order {selection.orderId}
-      </p>
-      <ul className="list-inside list-disc">
-        {selection.items.map((i) => (
-          <li key={i.productId}>
-            {i.quantity} × {names.get(i.productId) ?? i.productId}
-          </li>
-        ))}
-      </ul>
-      <p className="mt-1 text-xs text-muted-foreground">Reason: {selection.reason}</p>
+      <p className="text-xs font-medium text-muted-foreground">Return requested</p>
+      <p>Order {result.orderId}</p>
+      <p className="text-xs text-muted-foreground">Reason: {result.reason}</p>
     </div>
   );
 }

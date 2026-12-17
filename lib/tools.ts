@@ -58,7 +58,7 @@ function summarizeProduct(p: Product) {
 // The order API embeds the product on each line; the shared type omits it.
 type OrderItemWithProduct = OrderItem & { product?: Product };
 
-export function summarizeOrder(order: Order) {
+function summarizeOrder(order: Order) {
   return {
     id: order.id,
     status: order.status,
@@ -243,21 +243,22 @@ export const getOrderDetails = tool({
  * pauses while the chat shows a return form. The shopper's selection comes
  * back as this tool's output via `addToolOutput`, and the agent resumes.
  */
-export const selectReturnItems = tool({
+export const openReturnForm = tool({
   description:
-    "Show the customer a form to choose which items of an order to return, how many, and why. Call after getOrderDetails succeeded for that order, unless the customer already named the items and reason. The result is the customer's selection, or submitted: false if they cancelled.",
-  inputSchema: z.object({ orderId: orderIdSchema }),
+    "Show the customer a return form with an order ID field and a reason dropdown. Use when the customer wants to return an order. Pass orderId only if the customer already gave it, to prefill the field. The result is what they submitted, or submitted: false if they cancelled.",
+  inputSchema: z.object({
+    orderId: orderIdSchema.optional().describe("Order ID to prefill, only if the customer already gave it."),
+  }),
   outputSchema: z.object({
     submitted: z.boolean(),
     orderId: z.string(),
-    items: z.array(z.object({ productId: z.string(), quantity: z.number().int().min(1) })),
     reason: z.string(),
   }),
 });
 
 export const returnOrder = tool({
   description:
-    "Return an order: looks up the order, notifies the customer, pre-authorizes the refund, and files the return. Needs the order ID and the return reason. Returns the whole order unless specific items are given. Only call once the customer has confirmed (or submitted the return form).",
+    "Return an order: looks up the order, notifies the customer, pre-authorizes the refund, and files the return for all of its items. Needs the order ID and the return reason. Only call once the customer has submitted the return form or clearly confirmed in chat.",
   inputSchema: z.object({
     orderId: orderIdSchema,
     reason: z
@@ -266,19 +267,8 @@ export const returnOrder = tool({
       .min(5, "Please give a short reason for the return.")
       .max(500)
       .describe("The customer's reason for the return, in their words."),
-    items: z
-      .array(
-        z.object({
-          productId: z.string().trim().min(1).max(100),
-          quantity: z.number().int().min(1).max(100),
-        }),
-      )
-      .min(1)
-      .max(50)
-      .optional()
-      .describe("Specific items to return. Omit to return every item in the order."),
   }),
-  execute: async ({ orderId, reason, items }) => {
+  execute: async ({ orderId, reason }) => {
     let order: Order;
     try {
       order = await getOrder(orderId);
@@ -293,26 +283,7 @@ export const returnOrder = tool({
       };
     }
 
-    // Validate requested items against what was actually ordered.
-    const ordered = new Map(order.items.map((i) => [i.productId, i.quantity]));
-    const toReturn =
-      items ?? order.items.map((i) => ({ productId: i.productId, quantity: i.quantity }));
-    for (const item of toReturn) {
-      const max = ordered.get(item.productId);
-      if (max === undefined) {
-        return { ok: false as const, error: `Product ${item.productId} is not part of order ${orderId}.` };
-      }
-      if (item.quantity > max) {
-        return {
-          ok: false as const,
-          error: `Order ${orderId} only has ${max} of ${item.productId}; can't return ${item.quantity}.`,
-        };
-      }
-    }
-
-    const isFullReturn = order.items.every(
-      (o) => toReturn.find((r) => r.productId === o.productId)?.quantity === o.quantity,
-    );
+    const toReturn = order.items.map((i) => ({ productId: i.productId, quantity: i.quantity }));
 
     // Store-service sequence: notify the customer, pre-authorize the refund,
     // then file the return. Each step must succeed before the next runs, and
@@ -364,14 +335,7 @@ export const returnOrder = tool({
         reason: filed.reason,
         createdAt: filed.createdAt,
       },
-      // The pre-authorization covers the whole order, so only quote an amount
-      // when the whole order is being returned.
-      refund: isFullReturn
-        ? { preauthorized: true, amount: refund.amount, currency: refund.currency }
-        : {
-            preauthorized: true,
-            note: "The refund amount will be confirmed when the return is processed.",
-          },
+      refund: { preauthorized: true, amount: refund.amount, currency: refund.currency },
     };
   },
 });
@@ -381,6 +345,6 @@ export const shoppingTools = {
   getAllCategories,
   getProductDetails,
   getOrderDetails,
-  selectReturnItems,
+  openReturnForm,
   returnOrder,
 };

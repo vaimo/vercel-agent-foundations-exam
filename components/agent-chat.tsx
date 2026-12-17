@@ -42,7 +42,6 @@ import {
   AgentReturnCard,
 } from "@/components/agent-tool-cards";
 import { AgentReturnForm } from "@/components/agent-return-form";
-import type { ReturnFormOrder } from "@/lib/order-actions";
 
 // One starter per capability: categories, catalog browsing, text search,
 // product details, order lookup, and returns.
@@ -80,23 +79,6 @@ export function AgentChat() {
       // Resume the agent once the shopper answers a client-side tool (the return form).
       sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls,
     });
-
-  /** Latest order summary the agent already looked up in this conversation. */
-  const findOrder = (orderId: string): ReturnFormOrder | undefined => {
-    for (let mi = messages.length - 1; mi >= 0; mi--) {
-      for (const part of messages[mi].parts) {
-        if (
-          part.type === "tool-getOrderDetails" &&
-          part.state === "output-available" &&
-          part.output.ok &&
-          part.output.order.id === orderId
-        ) {
-          return part.output.order;
-        }
-      }
-    }
-    return undefined;
-  };
 
   const busy = status === "submitted" || status === "streaming";
 
@@ -148,23 +130,20 @@ export function AgentChat() {
                         return <AgentOrderCard key={key} invocation={p} />;
                       case "tool-returnOrder":
                         return <AgentReturnCard key={key} invocation={p} />;
-                      case "tool-selectReturnItems": {
-                        const orderId = p.input?.orderId;
+                      case "tool-openReturnForm":
                         return (
                           <AgentReturnForm
                             key={key}
                             invocation={p}
-                            knownOrder={orderId ? findOrder(orderId) : undefined}
-                            onSubmit={(selection) =>
+                            onSubmit={(output) =>
                               addToolOutput({
-                                tool: "selectReturnItems",
+                                tool: "openReturnForm",
                                 toolCallId: p.toolCallId,
-                                output: selection,
+                                output,
                               })
                             }
                           />
                         );
-                      }
                     }
                     if (isToolUIPart(p)) {
                       return <ToolStatus key={key} part={p} />;

@@ -602,11 +602,7 @@ export function AgentReturnCard({ invocation }: { invocation: ReturnOrderInvocat
       </dl>
       <p className="mt-3 flex items-start gap-2 text-xs text-muted-foreground">
         <CircleCheck className="mt-px size-3.5 shrink-0" aria-hidden="true" />
-        {"amount" in refund && refund.amount !== undefined && refund.currency
-          ? `Refund of ${formatPrice(refund.amount, refund.currency)} preauthorized.`
-          : "note" in refund && refund.note
-            ? refund.note
-            : "Your refund will be confirmed once the return is processed."}
+        Refund of {formatPrice(refund.amount, refund.currency)} pre-authorized.
       </p>
     </article>
   );

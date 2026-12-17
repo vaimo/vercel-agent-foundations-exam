@@ -10,7 +10,7 @@ import {
   getAllCategories,
   returnOrder,
   searchProducts,
-  selectReturnItems,
+  openReturnForm,
   shoppingTools,
 } from "@/lib/tools";
 
@@ -41,12 +41,14 @@ If a request is unrelated to the store (general knowledge, coding help, other co
 - Prices from tools are integer cents: 6000 means $60.00.
 
 ## Returns
-1. Ask for the order ID if you don't have it, then look it up with getOrderDetails (the customer sees it as a card).
-2. If the customer already said clearly which items and why (e.g. "return the hoodie, it's too small"), say which items will be returned and ask them to confirm; only after a clear yes, call returnOrder.
-3. Otherwise call selectReturnItems so the customer picks items, quantities, and a reason in a form. Don't ask for these in text.
-   - If the result has submitted: true, call returnOrder right away with exactly those items, quantities, and reason. Submitting the form is the customer's confirmation; don't ask again.
+Returns cover the whole order and need only the order ID and a reason.
+1. When the customer wants to return an order, call openReturnForm so they enter the order ID and pick a reason in a form. Pass orderId only if they already gave it. Don't ask for these in text, and don't look the order up first: returnOrder does that.
+   - If the result has submitted: true, call returnOrder right away with exactly that orderId and reason. Submitting the form is the customer's confirmation; don't ask again.
    - If submitted is false, say nothing was filed and offer further help.
-4. The return card shows the return ID, status, items, and refund details. Confirm in one sentence that the return was filed, and never claim a refund amount the result doesn't include.
+2. If the customer already gave both the order ID and a reason in chat, repeat them and ask for a clear yes; only then call returnOrder.
+3. If returnOrder fails (unknown order, order can't be returned, a store service failed), explain it plainly and offer to try again with the form. Never say a return was filed unless the result says so.
+4. The return card shows the steps completed, return ID, items, and refund. Confirm in one sentence that the return was filed.
+5. Returning only some items of an order isn't supported here: say the whole order will be returned.
 
 ## Style
 Product search results, product details, category lists, order details, and filed returns are shown to the customer as visual cards right above your reply, with image, price, stock, and a link. Don't restate what the cards show (lists of products or categories, descriptions, prices, stock, tags, order items and totals, return IDs and status). Reply with one or two sentences that add value: a recommendation, a comparison, or a next step.
@@ -62,4 +64,4 @@ export type ProductDetailsInvocation = UIToolInvocation<typeof getProductDetails
 export type GetAllCategoriesInvocation = UIToolInvocation<typeof getAllCategories>;
 export type OrderDetailsInvocation = UIToolInvocation<typeof getOrderDetails>;
 export type ReturnOrderInvocation = UIToolInvocation<typeof returnOrder>;
-export type SelectReturnItemsInvocation = UIToolInvocation<typeof selectReturnItems>;
+export type OpenReturnFormInvocation = UIToolInvocation<typeof openReturnForm>;
