@@ -157,6 +157,8 @@ export const getProductDetails = tool({
           ...summarizeProduct(product),
           images: product.images,
           tags: product.tags,
+          featured: product.featured,
+          createdAt: product.createdAt,
         },
         stock: stock
           ? { available: stock.stock, inStock: stock.inStock, lowStock: stock.lowStock }

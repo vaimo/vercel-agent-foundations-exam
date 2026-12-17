@@ -28,6 +28,11 @@ import { Suggestion, Suggestions } from "@/components/ai-elements/suggestion";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import type { ShoppingAgentUIMessage } from "@/lib/agent";
+import {
+  AgentCategoryTiles,
+  AgentProductCard,
+  AgentProductList,
+} from "@/components/agent-tool-cards";
 
 const SUGGESTIONS = [
   "What hoodies do you have?",
@@ -36,9 +41,6 @@ const SUGGESTIONS = [
 ];
 
 const TOOL_LABELS: Record<string, [running: string, done: string]> = {
-  searchProducts: ["Searching products…", "Searched products"],
-  listCategories: ["Checking categories…", "Checked categories"],
-  getProductDetails: ["Looking up product details…", "Looked up product details"],
   getOrderDetails: ["Looking up your order…", "Looked up your order"],
   requestReturn: ["Filing your return…", "Return request sent"],
 };
@@ -95,6 +97,14 @@ export function AgentChat() {
                     const key = `${m.id}-${i}`;
                     if (p.type === "text") {
                       return <MessageResponse key={key}>{p.text}</MessageResponse>;
+                    }
+                    switch (p.type) {
+                      case "tool-searchProducts":
+                        return <AgentProductList key={key} invocation={p} />;
+                      case "tool-getProductDetails":
+                        return <AgentProductCard key={key} invocation={p} />;
+                      case "tool-listCategories":
+                        return <AgentCategoryTiles key={key} invocation={p} />;
                     }
                     if (isToolUIPart(p)) {
                       return <ToolStatus key={key} part={p} />;

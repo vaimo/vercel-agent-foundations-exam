@@ -1,0 +1,323 @@
+"use client";
+
+/**
+ * Generative UI for the shopping agent's tool results.
+ *
+ * Shoppers never see tool names: each tool part renders as store UI
+ * (product rows, a product card, category tiles), a skeleton while it runs,
+ * and a short notice if it failed. Empty results render nothing; the agent's
+ * text reply explains them.
+ */
+import Image from "next/image";
+import Link from "next/link";
+import {
+  AlertCircle,
+  Backpack,
+  BookOpen,
+  Coffee,
+  Cpu,
+  CupSoda,
+  Footprints,
+  GraduationCap,
+  Milk,
+  Monitor,
+  NotebookPen,
+  Package,
+  Shirt,
+  ShoppingCart,
+  type LucideIcon,
+} from "lucide-react";
+import { useCart } from "@/components/cart-provider";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { formatPrice } from "@/lib/format";
+import type {
+  ListCategoriesInvocation,
+  ProductDetailsInvocation,
+  SearchProductsInvocation,
+} from "@/lib/agent";
+import type { Product } from "@/lib/types";
+
+const MAX_LIST_ITEMS = 6;
+
+function isRunning(state: string) {
+  return state === "input-streaming" || state === "input-available";
+}
+
+function ToolNotice({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="flex items-center gap-2 text-xs text-muted-foreground">
+      <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+      {children}
+    </p>
+  );
+}
+
+function LoadingBlock({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div role="status" aria-label={label} className="w-full">
+      {children}
+      <span className="sr-only">{label}</span>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Product search results
+// ---------------------------------------------------------------------------
+
+export function AgentProductList({ invocation }: { invocation: SearchProductsInvocation }) {
+  if (isRunning(invocation.state)) {
+    return (
+      <LoadingBlock label="Searching products…">
+        <div className="flex flex-col gap-2">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="flex items-center gap-3 rounded-lg border p-2">
+              <Skeleton className="size-14 rounded-md" />
+              <div className="flex flex-1 flex-col gap-2">
+                <Skeleton className="h-3.5 w-2/3" />
+                <Skeleton className="h-3 w-1/4" />
+              </div>
+            </div>
+          ))}
+        </div>
+      </LoadingBlock>
+    );
+  }
+  if (invocation.state === "output-error") {
+    return <ToolNotice>Product search didn&apos;t finish.</ToolNotice>;
+  }
+  if (invocation.state !== "output-available") return null;
+
+  const output = invocation.output;
+  if (!output.ok) return <ToolNotice>Product search is unavailable right now.</ToolNotice>;
+  if (output.count === 0) return null;
+
+  const shown = output.products.slice(0, MAX_LIST_ITEMS);
+  const query = invocation.input.query;
+
+  return (
+    <div className="flex w-full flex-col gap-2">
+      <ul className="flex flex-col gap-2" aria-label="Products found">
+        {shown.map((p) => (
+          <li key={p.id}>
+            <Link
+              href={p.url}
+              className="group flex items-center gap-3 rounded-lg border border-border bg-card p-2 transition-colors hover:border-foreground/20 focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <div className="relative size-14 shrink-0 overflow-hidden rounded-md bg-secondary">
+                {p.image && (
+                  <Image
+                    src={p.image}
+                    alt=""
+                    fill
+                    sizes="56px"
+                    className="object-cover transition-transform duration-300 group-hover:scale-105"
+                  />
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium text-foreground">{p.name}</p>
+                <p className="text-xs capitalize text-muted-foreground">
+                  {p.category.replace(/-/g, " ")}
+                </p>
+              </div>
+              <span className="shrink-0 text-sm font-medium">
+                {formatPrice(p.price, p.currency)}
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {output.count > shown.length && (
+        <Link
+          href={query ? `/search?q=${encodeURIComponent(query)}` : "/search"}
+          className="self-start text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+        >
+          See all {output.count} results
+        </Link>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Single product details
+// ---------------------------------------------------------------------------
+
+function StockBadge({ stock }: { stock: { available: number; inStock: boolean; lowStock: boolean } | null }) {
+  if (!stock) return <Badge variant="outline">Availability unknown</Badge>;
+  if (!stock.inStock) return <Badge variant="destructive">Out of stock</Badge>;
+  if (stock.lowStock) return <Badge variant="secondary">Only {stock.available} left</Badge>;
+  return <Badge variant="secondary">In stock</Badge>;
+}
+
+export function AgentProductCard({ invocation }: { invocation: ProductDetailsInvocation }) {
+  const { addToCart, openCart } = useCart();
+
+  if (isRunning(invocation.state)) {
+    return (
+      <LoadingBlock label="Loading product details…">
+        <div className="overflow-hidden rounded-lg border">
+          <Skeleton className="aspect-[4/3] w-full rounded-none" />
+          <div className="flex flex-col gap-2 p-4">
+            <Skeleton className="h-4 w-1/2" />
+            <Skeleton className="h-3 w-1/4" />
+            <Skeleton className="h-3 w-full" />
+          </div>
+        </div>
+      </LoadingBlock>
+    );
+  }
+  if (invocation.state === "output-error") {
+    return <ToolNotice>Product details didn&apos;t load.</ToolNotice>;
+  }
+  if (invocation.state !== "output-available") return null;
+
+  const output = invocation.output;
+  if (!output.ok) {
+    return output.notFound ? null : <ToolNotice>Product details are unavailable right now.</ToolNotice>;
+  }
+
+  const { product, stock } = output;
+  const canBuy = stock?.inStock ?? false;
+  const cartProduct: Product = {
+    id: product.id,
+    name: product.name,
+    slug: product.slug,
+    description: product.description,
+    price: product.price,
+    currency: product.currency,
+    category: product.category,
+    images: product.images,
+    featured: product.featured,
+    tags: product.tags,
+    createdAt: product.createdAt,
+  };
+
+  return (
+    <article
+      className="w-full overflow-hidden rounded-lg border border-border bg-card"
+      aria-labelledby={`agent-product-${invocation.toolCallId}`}
+    >
+      <div className="relative aspect-[4/3] bg-secondary">
+        {product.image && (
+          <Image
+            src={product.image}
+            alt={product.name}
+            fill
+            sizes="(min-width: 768px) 28rem, 90vw"
+            className="object-cover"
+          />
+        )}
+      </div>
+      <div className="flex flex-col gap-3 p-4">
+        <div className="flex items-start justify-between gap-3">
+          <h3 id={`agent-product-${invocation.toolCallId}`} className="text-sm font-medium">
+            {product.name}
+          </h3>
+          <span className="shrink-0 text-sm font-medium">
+            {formatPrice(product.price, product.currency)}
+          </span>
+        </div>
+        <div>
+          <StockBadge stock={stock} />
+        </div>
+        <p className="text-sm text-muted-foreground">{product.description}</p>
+        {product.tags.length > 0 && (
+          <ul className="flex flex-wrap gap-1" aria-label="Tags">
+            {product.tags.map((t) => (
+              <li key={t}>
+                <Badge variant="outline" className="font-normal">
+                  {t}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            disabled={!canBuy}
+            onClick={() => {
+              addToCart(cartProduct, 1);
+              openCart();
+            }}
+          >
+            <ShoppingCart className="size-4" aria-hidden="true" />
+            {canBuy ? "Add to cart" : "Unavailable"}
+          </Button>
+          <Button size="sm" variant="outline" asChild>
+            <Link href={product.url}>View product</Link>
+          </Button>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Category tiles
+// ---------------------------------------------------------------------------
+
+const CATEGORY_ICONS: Record<string, LucideIcon> = {
+  bottles: Milk,
+  cups: CupSoda,
+  mugs: Coffee,
+  desk: Monitor,
+  stationery: NotebookPen,
+  accessories: Package,
+  bags: Backpack,
+  hats: GraduationCap,
+  "t-shirts": Shirt,
+  hoodies: Shirt,
+  socks: Footprints,
+  tech: Cpu,
+  books: BookOpen,
+};
+
+export function AgentCategoryTiles({ invocation }: { invocation: ListCategoriesInvocation }) {
+  if (isRunning(invocation.state)) {
+    return (
+      <LoadingBlock label="Loading categories…">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {Array.from({ length: 6 }, (_, i) => (
+            <Skeleton key={i} className="h-20 rounded-lg" />
+          ))}
+        </div>
+      </LoadingBlock>
+    );
+  }
+  if (invocation.state === "output-error") {
+    return <ToolNotice>Categories didn&apos;t load.</ToolNotice>;
+  }
+  if (invocation.state !== "output-available") return null;
+
+  const output = invocation.output;
+  if (!output.ok) return <ToolNotice>Categories are unavailable right now.</ToolNotice>;
+  const categories = output.categories.filter((c) => c.productCount > 0);
+  if (categories.length === 0) return null;
+
+  return (
+    <ul className="grid w-full grid-cols-2 gap-2 sm:grid-cols-3" aria-label="Shop by category">
+      {categories.map((c) => {
+        const Icon = CATEGORY_ICONS[c.slug] ?? Package;
+        return (
+          <li key={c.slug}>
+            <Link
+              href={`/search?category=${encodeURIComponent(c.slug)}`}
+              className="flex h-full flex-col gap-2 rounded-lg border border-border bg-card p-3 transition-colors hover:border-foreground/20 hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <Icon className="size-5 text-muted-foreground" aria-hidden="true" />
+              <span className="text-sm font-medium leading-tight">{c.name}</span>
+              <span className="text-xs text-muted-foreground">
+                {c.productCount} {c.productCount === 1 ? "item" : "items"}
+              </span>
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
