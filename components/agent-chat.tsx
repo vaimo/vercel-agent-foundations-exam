@@ -203,13 +203,22 @@ export function AgentChat() {
       </Conversation>
 
       <div className="flex flex-col gap-3 border-t p-3">
-        {messages.length === 0 && (
-          <Suggestions className="w-full flex-wrap" aria-label="Suggested questions">
-            {SUGGESTIONS.map((s) => (
-              <Suggestion key={s} suggestion={s} onClick={send} />
-            ))}
-          </Suggestions>
-        )}
+        {/* Always visible and wrapped (no hidden horizontal scroll); compact
+            once the conversation has started so messages keep the space. */}
+        <Suggestions
+          className={messages.length === 0 ? "w-full flex-wrap" : "w-full flex-wrap gap-1.5"}
+          aria-label="Suggested questions"
+        >
+          {SUGGESTIONS.map((s) => (
+            <Suggestion
+              key={s}
+              suggestion={s}
+              onClick={send}
+              disabled={busy}
+              className={messages.length === 0 ? undefined : "h-7 px-3 text-xs"}
+            />
+          ))}
+        </Suggestions>
         <PromptInput onSubmit={handleSubmit}>
           <PromptInputBody>
             <PromptInputTextarea
