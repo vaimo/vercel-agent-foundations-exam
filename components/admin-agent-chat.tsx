@@ -1,21 +1,17 @@
 "use client";
 
-/**
- * Welcome! This is the chat panel you will edit for the workshop!
- *
- * During the workshop you'll connect it to a real agent: swap the
- * local `useState` for `useChat` from the AI SDK, point the form
- * at `sendMessage`, and render each message's `parts` inside
- * `<ConversationContent>`.
- *
- * Workshop docs: https://ship-sf-agent-foundations-docs.vercel.app/docs/admin-setup
- */
 import { useState } from "react";
+import { useChat } from "@ai-sdk/react";
+import { WorkflowChatTransport } from "@ai-sdk/workflow/client";
+import { isToolUIPart } from "ai";
+import { AlertCircle, Bot } from "lucide-react";
 import {
   Conversation,
   ConversationContent,
+  ConversationEmptyState,
   ConversationScrollButton,
 } from "@/components/ai-elements/conversation";
+import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
 import {
   PromptInput,
   PromptInputBody,
@@ -26,29 +22,108 @@ import {
   PromptInputTools,
 } from "@/components/ai-elements/prompt-input";
 import { Suggestion, Suggestions } from "@/components/ai-elements/suggestion";
+import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
+import { AdminToolActivity } from "@/components/admin-tool-activity";
+import type { AdminAgentUIMessage } from "@/lib/admin-agent";
 
+// Starting prompts for operational questions: inventory, sales, support,
+// returns, and the cross-tool questions the agent can answer.
 const SUGGESTIONS = [
   "Show me low-stock items",
   "What were yesterday's top sellers?",
   "Summarize this week's revenue",
+  "Which open support tickets are urgent?",
+  "Which products have the highest return rate?",
+  "Which top sellers are running low on stock?",
 ];
+
+// Each turn runs as a durable workflow (lib/workflows/admin-chat-flow.ts).
+const transport = new WorkflowChatTransport<AdminAgentUIMessage>({ api: "/api/admin/chat" });
 
 export function AdminAgentChat() {
   const [input, setInput] = useState("");
+  const { messages, sendMessage, status, stop, error, regenerate } = useChat<AdminAgentUIMessage>({
+    transport,
+  });
 
-  const handleSubmit = (message: PromptInputMessage) => {};
+  const busy = status === "submitted" || status === "streaming";
+
+  const send = (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed || busy) return;
+    sendMessage({ text: trimmed });
+    setInput("");
+  };
+
+  const handleSubmit = (message: PromptInputMessage) => send(message.text);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <Conversation className="flex-1">
-        <ConversationContent>{null}</ConversationContent>
+      <Conversation className="flex-1" aria-label="Conversation with the admin agent">
+        <ConversationContent>
+          {messages.length === 0 ? (
+            <ConversationEmptyState
+              icon={<Bot className="size-8" aria-hidden="true" />}
+              title="Investigate store operations"
+              description="Ask about support tickets, returns, inventory or sales. Data access is read-only."
+            />
+          ) : (
+            messages.map((m) => (
+              <Message key={m.id} from={m.role}>
+                <MessageContent>
+                  {m.parts.map((p, i) => {
+                    const key = `${m.id}-${i}`;
+                    if (p.type === "text") {
+                      return <MessageResponse key={key}>{p.text}</MessageResponse>;
+                    }
+                    if (isToolUIPart(p)) {
+                      return <AdminToolActivity key={key} part={p} />;
+                    }
+                    return null;
+                  })}
+                </MessageContent>
+              </Message>
+            ))
+          )}
+
+          {status === "submitted" && (
+            <div className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+              <Spinner /> Thinking…
+            </div>
+          )}
+
+          {error && (
+            <div
+              role="alert"
+              className="flex flex-col items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm"
+            >
+              <span className="flex items-center gap-2 text-destructive">
+                <AlertCircle className="size-4" aria-hidden="true" />
+                Something went wrong. Please try again.
+              </span>
+              <Button size="sm" variant="outline" onClick={() => regenerate()}>
+                Retry
+              </Button>
+            </div>
+          )}
+        </ConversationContent>
         <ConversationScrollButton />
       </Conversation>
 
       <div className="flex flex-col gap-3 border-t p-3">
-        <Suggestions>
+        <Suggestions
+          className={messages.length === 0 ? "w-full flex-wrap" : "w-full flex-wrap gap-1.5"}
+          aria-label="Suggested questions"
+        >
           {SUGGESTIONS.map((s) => (
-            <Suggestion key={s} suggestion={s} />
+            <Suggestion
+              key={s}
+              suggestion={s}
+              onClick={send}
+              disabled={busy}
+              className={messages.length === 0 ? undefined : "h-7 px-3 text-xs"}
+            />
           ))}
         </Suggestions>
         <PromptInput onSubmit={handleSubmit}>
@@ -57,11 +132,12 @@ export function AdminAgentChat() {
               value={input}
               onChange={(e) => setInput(e.currentTarget.value)}
               placeholder="Ask the admin agent…"
+              aria-label="Message the admin agent"
             />
           </PromptInputBody>
           <PromptInputFooter>
             <PromptInputTools />
-            <PromptInputSubmit status="ready" disabled={!input.trim()} />
+            <PromptInputSubmit status={status} onStop={stop} disabled={!busy && !input.trim()} />
           </PromptInputFooter>
         </PromptInput>
       </div>
