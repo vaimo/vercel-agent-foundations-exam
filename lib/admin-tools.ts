@@ -1,0 +1,106 @@
+import { tool } from "ai";
+import { z } from "zod";
+import {
+  getBackOfficeSupportTickets,
+} from "@/lib/api";
+import type { SupportTicket } from "@/lib/types";
+import { toToolError } from "@/lib/tool-errors";
+
+/**
+ * Store admin agent tools. Admin-only: they are never given to the shopping
+ * agent, and the admin chat route is behind the admin sign-in.
+ *
+ * Every tool:
+ * - is read-only (GET requests to the back-office and catalog API); nothing
+ *   here can change inventory, resolve tickets or issue refunds,
+ * - validates its input with zod, including the API's own enums and limits,
+ * - runs as a durable workflow step ("use step"), so transient store errors
+ *   are retried and a finished call is never repeated,
+ * - answers `{ ok: false, error }` instead of throwing, so the agent explains
+ *   the failure instead of guessing.
+ *
+ * Money is integer cents, as the API returns it.
+ */
+
+const DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
+
+const dateParam = (what: string) =>
+  z
+    .string()
+    .regex(DATE, "Use YYYY-MM-DD or an ISO 8601 datetime")
+    .refine((v) => !Number.isNaN(Date.parse(v)), "Not a real date")
+    .optional()
+    .describe(what);
+
+const from = dateParam("Start of the range (YYYY-MM-DD or ISO 8601). Defaults to 30 days before `to`.");
+const to = dateParam("End of the range (YYYY-MM-DD or ISO 8601). Defaults to now.");
+
+function badRange(range: { from?: string; to?: string }) {
+  if (range.from && range.to && Date.parse(range.from) > Date.parse(range.to)) {
+    return { ok: false as const, error: "The start date is after the end date." };
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Back office
+// ---------------------------------------------------------------------------
+
+function summarizeTicket(t: SupportTicket) {
+  // The customer's email is left out: the agent doesn't need it to analyse
+  // tickets, and it keeps personal data out of the model's context.
+  return {
+    id: t.id,
+    subject: t.subject,
+    status: t.status,
+    priority: t.priority,
+    category: t.category,
+    assignee: t.assignee,
+    relatedOrderId: t.relatedOrderId,
+    relatedReturnId: t.relatedReturnId,
+    messagePreview: t.messagePreview,
+    createdAt: t.createdAt,
+    updatedAt: t.updatedAt,
+    lastMessageAt: t.lastMessageAt,
+  };
+}
+
+export const getSupportTickets = tool({
+  description:
+    "Read support tickets created in a date range (read-only). Filter by status, priority, category and assignee. " +
+    "Returns the tickets plus meta (count and the date window actually used). " +
+    "Use a higher limit (up to 500) when counting or comparing.",
+  inputSchema: z.object({
+    from,
+    to,
+    status: z.enum(["open", "pending", "resolved", "closed"]).optional(),
+    priority: z.enum(["low", "normal", "high", "urgent"]).optional(),
+    category: z
+      .enum(["shipping", "returns", "product_quality", "sizing", "billing", "payment", "account", "other"])
+      .optional(),
+    assignee: z
+      .string()
+      .trim()
+      .min(1)
+      .max(50)
+      .regex(/^[a-z0-9._-]+$/i, "Staff username, e.g. alex")
+      .optional()
+      .describe("Staff username, e.g. `alex`. Unassigned tickets are excluded when set."),
+    limit: z.number().int().min(1).max(500).optional().describe("1–500, default 25"),
+  }),
+  execute: async (input) => {
+    "use step";
+    const invalid = badRange(input);
+    if (invalid) return invalid;
+    try {
+      const { data, meta } = await getBackOfficeSupportTickets(input);
+      return { ok: true as const, meta, tickets: data.map(summarizeTicket) };
+    } catch (err) {
+      return toToolError(err, "The support ticket list");
+    }
+  },
+});
+
+export const adminTools = {
+  getSupportTickets,
+};
