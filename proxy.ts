@@ -14,6 +14,11 @@ export function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
+  // The admin API answers 401 instead of redirecting to the sign-in page.
+  if (pathname.startsWith("/api/admin")) {
+    return NextResponse.json({ error: "Sign in to the admin area first." }, { status: 401 });
+  }
+
   const url = request.nextUrl.clone();
   url.pathname = "/admin/login";
   url.search = "";
@@ -21,5 +26,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/admin/:path*"],
+  matcher: ["/admin/:path*", "/api/admin/:path*"],
 };
