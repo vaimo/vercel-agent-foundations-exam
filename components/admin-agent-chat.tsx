@@ -28,6 +28,7 @@ import { AdminBashCard } from "@/components/admin-bash-card";
 import { AdminMemoryNote } from "@/components/admin-memory-note";
 import { AdminToolActivity } from "@/components/admin-tool-activity";
 import type { AdminAgentUIMessage } from "@/lib/admin-agent";
+import { closeInterruptedToolCalls } from "@/lib/interrupted-tool-calls";
 import { cn } from "@/lib/utils";
 
 // Starting prompts for operational questions, together covering every
@@ -138,7 +139,9 @@ function AdminChatSession({
   const stopReply = () => {
     const runId = localStorage.getItem(RUN_KEY);
     localStorage.removeItem(RUN_KEY);
-    stop();
+    // Tool calls cut off by Stop get a "stopped" result, so their rows stop
+    // spinning and the next message isn't refused for a missing result.
+    void stop().finally(() => setMessages((current) => closeInterruptedToolCalls(current)));
     if (runId) {
       fetch(`/api/admin/chat/${encodeURIComponent(runId)}`, { method: "DELETE" }).catch(() => {});
     }

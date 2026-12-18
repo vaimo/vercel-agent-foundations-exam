@@ -1,6 +1,7 @@
 import { createModelCallToUIChunkTransform } from "@ai-sdk/workflow";
 import { createUIMessageStreamResponse, type UIMessage } from "ai";
 import { start } from "workflow/api";
+import { closeInterruptedToolCalls } from "@/lib/interrupted-tool-calls";
 import { adminChatFlow } from "@/lib/workflows/admin-chat-flow";
 
 // proxy.ts only lets signed-in admins reach /api/admin/*.
@@ -18,7 +19,9 @@ export async function POST(req: Request) {
     if (!Array.isArray(body.messages) || body.messages.length === 0) {
       throw new Error("messages missing");
     }
-    messages = body.messages as UIMessage[];
+    // A reply stopped mid-tool (or a return form left open) leaves tool calls
+    // without results; close them so the model accepts the history.
+    messages = closeInterruptedToolCalls(body.messages as UIMessage[]);
   } catch {
     return Response.json({ error: "Invalid chat request." }, { status: 400 });
   }

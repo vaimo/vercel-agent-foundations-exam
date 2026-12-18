@@ -6,8 +6,9 @@
  * the error when it failed. Employees see which data an answer is based on.
  */
 import { getToolName, type DynamicToolUIPart, type ToolUIPart } from "ai";
-import { AlertCircle, Check } from "lucide-react";
+import { AlertCircle, Check, CircleSlash } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
+import { STOPPED_TOOL_ERROR } from "@/lib/interrupted-tool-calls";
 import { isRetryNotice } from "@/lib/retry-notice";
 import { cn } from "@/lib/utils";
 
@@ -63,10 +64,13 @@ export function AdminToolActivity({ part }: { part: AnyToolPart }) {
   const retry = part.state === "output-available" && isRetryNotice(part.output) ? part.output : null;
   const output =
     part.state === "output-available" && !retry ? (part.output as Record<string, unknown>) : null;
+  // Stop cut this read off: shown as stopped, not as a failure.
+  const stopped = part.state === "output-error" && part.errorText === STOPPED_TOOL_ERROR;
   const failed =
-    part.state === "output-error" || (output !== null && output.ok === false);
-  const errorText =
-    part.state === "output-error"
+    (part.state === "output-error" && !stopped) || (output !== null && output.ok === false);
+  const errorText = stopped
+    ? null
+    : part.state === "output-error"
       ? "This data couldn't be loaded."
       : failed
         ? String(output?.error ?? "This data couldn't be loaded.")
@@ -84,7 +88,9 @@ export function AdminToolActivity({ part }: { part: AnyToolPart }) {
       <div className="flex items-center gap-2">
         {running ? (
           <Spinner className={cn("size-3.5", retry && "text-amber-600 dark:text-amber-400")} />
-        ) : failed ? (
+        ) : stopped ? (
+            <CircleSlash className="size-3.5 text-muted-foreground" aria-hidden="true" />
+          ) : failed ? (
           <AlertCircle className="size-3.5" aria-hidden="true" />
         ) : (
           <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
@@ -95,7 +101,9 @@ export function AdminToolActivity({ part }: { part: AnyToolPart }) {
             ? `Retrying… (attempt ${retry.attempt} of ${retry.maxAttempts})`
             : running
               ? "Reading…"
-              : failed
+              : stopped
+                ? "Stopped"
+                : failed
                 ? "Failed"
                 : output
                   ? summaryOf(output)

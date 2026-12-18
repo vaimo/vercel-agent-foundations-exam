@@ -1,6 +1,7 @@
 import { createModelCallToUIChunkTransform } from "@ai-sdk/workflow";
 import { createUIMessageStreamResponse, type UIMessage } from "ai";
 import { start } from "workflow/api";
+import { closeInterruptedToolCalls } from "@/lib/interrupted-tool-calls";
 import { chatFlow } from "@/lib/workflows/chat-flow";
 
 // Never forward raw provider/server errors (they can contain config details).
@@ -14,7 +15,9 @@ export async function POST(req: Request) {
   try {
     const body = (await req.json()) as { messages?: unknown };
     if (!Array.isArray(body.messages)) throw new Error("messages missing");
-    messages = body.messages as UIMessage[];
+    // A reply stopped mid-tool (or a return form left open) leaves tool calls
+    // without results; close them so the model accepts the history.
+    messages = closeInterruptedToolCalls(body.messages as UIMessage[]);
   } catch {
     return Response.json({ error: "Invalid chat request." }, { status: 400 });
   }

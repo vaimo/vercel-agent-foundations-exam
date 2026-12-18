@@ -7,6 +7,7 @@
 import { AlertCircle, BookmarkCheck } from "lucide-react";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
 import { Spinner } from "@/components/ui/spinner";
+import { STOPPED_TOOL_ERROR } from "@/lib/interrupted-tool-calls";
 import { isRetryNotice } from "@/lib/retry-notice";
 import { cn } from "@/lib/utils";
 
@@ -24,9 +25,12 @@ export function AdminMemoryNote({ part }: { part: ToolUIPart | DynamicToolUIPart
   const retry = part.state === "output-available" && isRetryNotice(part.output) ? part.output : null;
   const running = part.state === "input-streaming" || part.state === "input-available" || retry !== null;
   const output = part.state === "output-available" && !retry ? (part.output as RememberOutput) : null;
-  const failed = part.state === "output-error" || (output !== null && !output.ok);
+  const stopped = part.state === "output-error" && part.errorText === STOPPED_TOOL_ERROR;
+  const failed = (part.state === "output-error" && !stopped) || (output !== null && !output.ok);
 
-  const title = retry
+  const title = stopped
+    ? "Stopped before saving"
+    : retry
     ? `Saving to memory… retrying (attempt ${retry.attempt} of ${retry.maxAttempts})`
     : running
     ? "Saving to memory…"

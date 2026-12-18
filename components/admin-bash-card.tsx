@@ -4,9 +4,10 @@
  * A sandbox command in the admin conversation, shown like a terminal: the
  * command, then a running state, its output and exit code, or why it failed.
  */
-import { AlertCircle, Check, ChevronDown, TerminalSquare } from "lucide-react";
+import { AlertCircle, Check, ChevronDown, TerminalSquare, CircleSlash } from "lucide-react";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
 import { Spinner } from "@/components/ui/spinner";
+import { STOPPED_TOOL_ERROR } from "@/lib/interrupted-tool-calls";
 import { isRetryNotice } from "@/lib/retry-notice";
 import { cn } from "@/lib/utils";
 
@@ -28,10 +29,14 @@ export function AdminBashCard({ part }: { part: ToolUIPart | DynamicToolUIPart }
   const retry = part.state === "output-available" && isRetryNotice(part.output) ? part.output : null;
   const running = part.state === "input-streaming" || part.state === "input-available" || retry !== null;
   const output = part.state === "output-available" && !retry ? (part.output as BashOutput) : null;
-  const toolFailed = part.state === "output-error";
+  // Stop cut this command off: not a failure of the command itself.
+  const stopped = part.state === "output-error" && part.errorText === STOPPED_TOOL_ERROR;
+  const toolFailed = part.state === "output-error" && !stopped;
   const failed = toolFailed || (output !== null && !output.ok);
 
-  const status = retry
+  const status = stopped
+    ? "Stopped"
+    : retry
     ? `Retrying… (attempt ${retry.attempt} of ${retry.maxAttempts})`
     : running
     ? "Running…"
@@ -67,6 +72,8 @@ export function AdminBashCard({ part }: { part: ToolUIPart | DynamicToolUIPart }
         <span className="ml-auto flex items-center gap-1.5 text-muted-foreground">
           {running ? (
             <Spinner className={cn("size-3.5", retry && "text-amber-600 dark:text-amber-400")} />
+          ) : stopped ? (
+            <CircleSlash className="size-3.5 text-muted-foreground" aria-hidden="true" />
           ) : failed ? (
             <AlertCircle className="size-3.5 text-red-600 dark:text-red-400" aria-hidden="true" />
           ) : (

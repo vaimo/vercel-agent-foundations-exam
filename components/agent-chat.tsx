@@ -42,6 +42,7 @@ import {
   AgentReturnCard,
 } from "@/components/agent-tool-cards";
 import { AgentReturnForm } from "@/components/agent-return-form";
+import { closeInterruptedToolCalls } from "@/lib/interrupted-tool-calls";
 
 // One starter per capability: categories, catalog browsing, text search,
 // product details, order lookup, and returns.
@@ -159,7 +160,9 @@ function ChatSession({
   const stopReply = () => {
     const runId = localStorage.getItem(RUN_KEY);
     localStorage.removeItem(RUN_KEY);
-    stop();
+    // Tool calls cut off by Stop get a "stopped" result, so their rows stop
+    // spinning and the next message isn't refused for a missing result.
+    void stop().finally(() => setMessages((current) => closeInterruptedToolCalls(current)));
     if (runId) {
       fetch(`/api/chat/${encodeURIComponent(runId)}`, { method: "DELETE" }).catch(() => {});
     }
