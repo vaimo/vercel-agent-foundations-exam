@@ -1,9 +1,10 @@
 import { tool } from "ai";
 import { z } from "zod";
 import {
+  getBackOfficeReturns,
   getBackOfficeSupportTickets,
 } from "@/lib/api";
-import type { SupportTicket } from "@/lib/types";
+import type { Return, SupportTicket } from "@/lib/types";
 import { toToolError } from "@/lib/tool-errors";
 
 /**
@@ -101,6 +102,51 @@ export const getSupportTickets = tool({
   },
 });
 
+function summarizeReturn(r: Return) {
+  return {
+    id: r.id,
+    orderId: r.orderId,
+    // Associated order (total in cents) when the store has it; historical
+    // returns may have none.
+    order: r.order ?? null,
+    items: r.items,
+    reason: r.reason,
+    status: r.status,
+    decision: r.decision,
+    // Refund in cents; null until a refund is decided.
+    refundAmount: r.refundAmount,
+    notes: r.notes,
+    createdAt: r.createdAt,
+    processedAt: r.processedAt,
+  };
+}
+
+export const getReturnsHistory = tool({
+  description:
+    "Read historical returns created in a date range (read-only), with the associated order and refund amount (cents). " +
+    "Filter by status and decision. Returns the returns plus meta (count and the date window actually used). " +
+    "Use a higher limit (up to 500) when counting or computing rates.",
+  inputSchema: z.object({
+    from,
+    to,
+    status: z.enum(["pending", "processing", "completed"]).optional(),
+    decision: z.enum(["approved", "rejected", "needs_info"]).optional(),
+    limit: z.number().int().min(1).max(500).optional().describe("1–500, default 25"),
+  }),
+  execute: async (input) => {
+    "use step";
+    const invalid = badRange(input);
+    if (invalid) return invalid;
+    try {
+      const { data, meta } = await getBackOfficeReturns(input);
+      return { ok: true as const, meta, returns: data.map(summarizeReturn) };
+    } catch (err) {
+      return toToolError(err, "The returns history");
+    }
+  },
+});
+
 export const adminTools = {
   getSupportTickets,
+  getReturnsHistory,
 };
