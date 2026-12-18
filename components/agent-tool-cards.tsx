@@ -764,51 +764,9 @@ export function AgentReturnCard({ invocation }: { invocation: ReturnOrderInvocat
     return <ToolNotice>The return wasn&apos;t filed: {output.error}</ToolNotice>;
   }
 
-  const { return: filed, refund } = output;
-  const headingId = `agent-return-${invocation.toolCallId}`;
   return (
-    <article className="w-full rounded-lg border border-border bg-card p-4" aria-labelledby={headingId}>
-      <header className="mb-3 flex items-start justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <RotateCcw className="size-4 text-muted-foreground" aria-hidden="true" />
-          <div>
-            <h3 id={headingId} className="text-sm font-medium">
-              Return requested
-            </h3>
-            <p className="text-xs text-muted-foreground">
-              Order {filed.orderId} · {formatDate(filed.createdAt)}
-            </p>
-          </div>
-        </div>
-        <StatusBadge status={filed.status} />
-      </header>
-      <ul className="mb-3 flex flex-col gap-1 text-xs text-muted-foreground" aria-label="Return steps completed">
-        {[
-          [output.steps.orderFound, "Order found"],
-          [output.steps.customerNotified, "Confirmation sent to you"],
-          [output.steps.refundPreauthorized, "Refund pre-authorized"],
-          [output.steps.returnFiled, "Return filed"],
-        ].map(([done, label]) => (
-          <li key={String(label)} className="flex items-center gap-2">
-            <CircleCheck
-              className={done ? "size-3.5 text-foreground" : "size-3.5 opacity-40"}
-              aria-hidden="true"
-            />
-            {label}
-          </li>
-        ))}
-      </ul>
-      <LineItems items={filed.items} label="Items being returned" />
-      <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 border-t pt-3 text-sm">
-        <dt className="text-muted-foreground">Reason</dt>
-        <dd className="text-right">{filed.reason}</dd>
-        <dt className="text-muted-foreground">Return ID</dt>
-        <dd className="break-all text-right font-mono text-xs leading-5">{filed.id}</dd>
-      </dl>
-      <p className="mt-3 flex items-start gap-2 text-xs text-muted-foreground">
-        <CircleCheck className="mt-px size-3.5 shrink-0" aria-hidden="true" />
-        Refund of {formatPrice(refund.amount, refund.currency)} pre-authorized.
-      </p>
-    </article>
+    <ToolNotice>
+      Return filed for order {output.orderId}. We&apos;re processing it now.
+    </ToolNotice>
   );
 }
