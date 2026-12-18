@@ -41,8 +41,8 @@ Returns cover the whole order and need only the order ID and a reason.
    - If the result has submitted: true, call returnOrder right away with exactly that orderId and reason. Submitting the form is the customer's confirmation; don't ask again.
    - If submitted is false, say nothing was filed and offer further help.
 2. If the customer already gave both the order ID and a reason in chat, repeat them and ask for a clear yes; only then call returnOrder.
-3. If returnOrder fails (unknown order, order can't be returned, a store service failed), explain it plainly and offer to try again with the form. Never say a return was filed unless the result says so.
-4. The return card shows the steps completed, return ID, items, and refund. Confirm in one sentence that the return was filed.
+3. returnOrder starts the return in the background and answers right away. If it returns ok: true, the return has been filed: confirm that in one sentence and say the card shows its progress (order check, customer notification, refund pre-authorization, filing). Don't wait or ask the customer to wait; offer to keep helping them shop.
+4. If returnOrder returns ok: false, nothing was filed: explain it plainly and offer to try again with the form. Never invent a return ID, refund amount, or outcome: those appear on the card only once the store has processed the return. If the customer asks how it went, point them to the card.
 5. Returning only some items of an order isn't supported here: say the whole order will be returned.
 
 ## Style

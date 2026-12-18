@@ -10,7 +10,7 @@
  */
 import Image from "next/image";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertCircle,
   Backpack,
@@ -38,6 +38,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import type { ReturnStatus } from "@/app/api/returns/[runId]/route";
+import type { ReturnFlowStep } from "@/lib/workflows/return-flow";
 import { formatPrice } from "@/lib/format";
 import type {
   GetAllCategoriesInvocation,
@@ -741,32 +743,170 @@ export function AgentOrderCard({ invocation }: { invocation: OrderDetailsInvocat
   );
 }
 
+const RETURN_STEPS: [ReturnFlowStep, string][] = [
+  ["orderFound", "Order found"],
+  ["customerNotified", "Customer notified"],
+  ["refundPreauthorized", "Refund pre-authorized"],
+  ["returnFiled", "Return filed"],
+];
+
+const RETURN_POLL_MS = 1500;
+const RETURN_POLL_LIMIT = 80; // about 2 minutes
+
+/**
+ * Follows a return workflow run in the background. Never blocks the chat:
+ * the card polls /api/returns/[runId] until the run has a result.
+ */
+function useReturnStatus(runId: string | undefined) {
+  const [status, setStatus] = useState<ReturnStatus | { state: "unknown" } | null>(null);
+
+  useEffect(() => {
+    if (!runId) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let polls = 0;
+
+    const poll = async () => {
+      polls += 1;
+      try {
+        const res = await fetch(`/api/returns/${encodeURIComponent(runId)}`, { cache: "no-store" });
+        if (res.ok) {
+          const next = (await res.json()) as ReturnStatus;
+          if (cancelled) return;
+          setStatus(next);
+          if (next.state !== "processing") return;
+        }
+      } catch {
+        // Network blip: keep polling.
+      }
+      if (cancelled) return;
+      if (polls >= RETURN_POLL_LIMIT) setStatus({ state: "unknown" });
+      else timer = setTimeout(poll, RETURN_POLL_MS);
+    };
+    poll();
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [runId]);
+
+  return status;
+}
+
 export function AgentReturnCard({ invocation }: { invocation: ReturnOrderInvocation }) {
+  const output = invocation.state === "output-available" ? invocation.output : undefined;
+  const status = useReturnStatus(output?.ok ? output.runId : undefined);
+
   if (isRunning(invocation.state)) {
     const id = invocation.input?.orderId;
-    return (
-      <CardSkeleton
-        label={
-          id
-            ? `Filing the return for order ${id}: checking the order, notifying you, pre-authorizing the refund…`
-            : "Filing your return…"
-        }
-      />
-    );
+    return <CardSkeleton label={id ? `Filing the return for order ${id}…` : "Filing your return…"} />;
   }
   if (invocation.state === "output-error") {
     return <ToolNotice>The return wasn&apos;t filed. Please try again.</ToolNotice>;
   }
-  if (invocation.state !== "output-available") return null;
-
-  const output = invocation.output;
+  if (!output) return null;
   if (!output.ok) {
     return <ToolNotice>The return wasn&apos;t filed: {output.error}</ToolNotice>;
   }
 
+  const headingId = `agent-return-${invocation.toolCallId}`;
+  const result = status?.state === "done" ? status.result : null;
+  const filed = result?.ok ? result.return : null;
+  const completed: ReturnFlowStep[] = result
+    ? result.ok
+      ? RETURN_STEPS.map(([step]) => step)
+      : result.completed
+    : [];
+  const processing = !status || status.state === "processing";
+  const failure =
+    result && !result.ok
+      ? result.error
+      : status?.state === "failed"
+        ? status.error
+        : null;
+
   return (
-    <ToolNotice>
-      Return filed for order {output.orderId}. We&apos;re processing it now.
-    </ToolNotice>
+    <article className="w-full rounded-lg border border-border bg-card p-4" aria-labelledby={headingId}>
+      <header className="mb-3 flex items-start justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <RotateCcw className="size-4 text-muted-foreground" aria-hidden="true" />
+          <div>
+            <h3 id={headingId} className="text-sm font-medium">
+              {failure ? "Return couldn't be completed" : "Return filed"}
+            </h3>
+            <p className="text-xs text-muted-foreground">
+              Order {output.orderId}
+              {filed ? ` · ${formatDate(filed.createdAt)}` : ""}
+            </p>
+          </div>
+        </div>
+        {filed ? (
+          <StatusBadge status={filed.status} />
+        ) : failure ? (
+          <Badge variant="destructive">Not completed</Badge>
+        ) : (
+          <Badge variant="secondary">Processing</Badge>
+        )}
+      </header>
+
+      <div role="status" aria-live="polite">
+        {processing && (
+          <p className="mb-3 flex items-center gap-2 text-xs text-muted-foreground">
+            <Spinner className="size-3.5" />
+            We&apos;re processing your return in the background. You can keep shopping.
+          </p>
+        )}
+        {status?.state === "unknown" && (
+          <p className="mb-3 text-xs text-muted-foreground">
+            Your return is still processing. Check back later for its status.
+          </p>
+        )}
+        {failure && (
+          <p className="mb-3 flex items-start gap-2 text-xs text-destructive">
+            <AlertCircle className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+            {failure}
+          </p>
+        )}
+      </div>
+
+      <ul className="mb-3 flex flex-col gap-1 text-xs text-muted-foreground" aria-label="Return progress">
+        {RETURN_STEPS.map(([step, label]) => {
+          const done = completed.includes(step);
+          return (
+            <li key={step} className="flex items-center gap-2">
+              <CircleCheck
+                className={done ? "size-3.5 text-foreground" : "size-3.5 opacity-40"}
+                aria-hidden="true"
+              />
+              {label}
+              <span className="sr-only">{done ? "(done)" : "(not done)"}</span>
+            </li>
+          );
+        })}
+      </ul>
+
+      {filed && result?.ok && (
+        <>
+          <LineItems items={filed.items} label="Items being returned" />
+          <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 border-t pt-3 text-sm">
+            <dt className="text-muted-foreground">Reason</dt>
+            <dd className="text-right">{filed.reason}</dd>
+            <dt className="text-muted-foreground">Return ID</dt>
+            <dd className="break-all text-right font-mono text-xs leading-5">{filed.id}</dd>
+          </dl>
+          <p className="mt-3 flex items-start gap-2 text-xs text-muted-foreground">
+            <CircleCheck className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+            Refund of {formatPrice(result.refund.amount, result.refund.currency)} pre-authorized.
+          </p>
+        </>
+      )}
+      {!filed && (
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 border-t pt-3 text-sm">
+          <dt className="text-muted-foreground">Reason</dt>
+          <dd className="text-right">{output.reason}</dd>
+        </dl>
+      )}
+    </article>
   );
 }
