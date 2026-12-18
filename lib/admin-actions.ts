@@ -26,8 +26,8 @@ export async function loginAction(formData: FormData): Promise<void> {
 
 export async function logoutAction(): Promise<void> {
   const store = await cookies();
+  // One change per cookie name reaches the browser, so clear the "/" cookie
+  // only; proxy.ts already replaced any old /admin-path cookie on page load.
   store.delete({ name: ADMIN_COOKIE_NAME, path: "/" });
-  // Sessions from before the cookie moved to "/".
-  store.delete({ name: ADMIN_COOKIE_NAME, path: "/admin" });
   redirect("/admin/login");
 }
