@@ -10,7 +10,7 @@
  */
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   Backpack,
@@ -38,7 +38,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import type { ReturnStatus } from "@/app/api/returns/[runId]/route";
+import type { ReturnStatus } from "@/lib/workflows/return-status";
 import type { ReturnFlowStep } from "@/lib/workflows/return-flow";
 import { formatPrice } from "@/lib/format";
 import type {
@@ -794,10 +794,34 @@ const RETURN_POLL_LIMIT = 80; // about 2 minutes
 
 /**
  * Follows a return workflow run in the background. Never blocks the chat:
- * the card polls /api/returns/[runId] until the run has a result.
+ * the card polls /api/returns/[runId] until the run has a result or a step
+ * is waiting for Retry. Retry resumes the same run, then polling restarts.
  */
 function useReturnStatus(runId: string | undefined) {
   const [status, setStatus] = useState<ReturnStatus | { state: "unknown" | "missing" } | null>(null);
+  const [pollRound, setPollRound] = useState(0);
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  // The pause already retried: until the run reports its resume, a poll can
+  // still see that pause, and must keep polling instead of showing it again.
+  const retriedRound = useRef(0);
+
+  const retry = async () => {
+    if (!runId || retrying || status?.state !== "paused") return;
+    setRetrying(true);
+    setRetryError(null);
+    try {
+      const res = await fetch(`/api/returns/${encodeURIComponent(runId)}/retry`, { method: "POST" });
+      if (!res.ok) throw new Error();
+      retriedRound.current = status.round;
+      setStatus({ state: "processing", completed: status.completed });
+      setPollRound((n) => n + 1);
+    } catch {
+      setRetryError("We couldn't retry right now. Please try again in a moment.");
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   useEffect(() => {
     if (!runId) return;
@@ -817,8 +841,11 @@ function useReturnStatus(runId: string | undefined) {
         if (res.ok) {
           const next = (await res.json()) as ReturnStatus;
           if (cancelled) return;
-          setStatus(next);
-          if (next.state !== "processing") return;
+          const stalePause = next.state === "paused" && next.round <= retriedRound.current;
+          if (!stalePause) {
+            setStatus(next);
+            if (next.state !== "processing") return;
+          }
         }
       } catch {
         // Network blip: keep polling.
@@ -833,14 +860,16 @@ function useReturnStatus(runId: string | undefined) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [runId]);
+  }, [runId, pollRound]);
 
-  return status;
+  return { status, retry, retrying, retryError };
 }
 
 export function AgentReturnCard({ invocation }: { invocation: ReturnOrderInvocation }) {
   const output = invocation.state === "output-available" ? invocation.output : undefined;
-  const status = useReturnStatus(output?.ok ? output.runId : undefined);
+  const { status, retry, retrying, retryError } = useReturnStatus(
+    output?.ok ? output.runId : undefined,
+  );
 
   if (isRunning(invocation.state)) {
     const id = invocation.input?.orderId;
@@ -861,7 +890,10 @@ export function AgentReturnCard({ invocation }: { invocation: ReturnOrderInvocat
     ? result.ok
       ? RETURN_STEPS.map(([step]) => step)
       : result.completed
-    : [];
+    : status?.state === "processing" || status?.state === "paused"
+      ? status.completed
+      : [];
+  const paused = status?.state === "paused" ? status : null;
   const processing = !status || status.state === "processing";
   const failure =
     result && !result.ok
@@ -877,7 +909,11 @@ export function AgentReturnCard({ invocation }: { invocation: ReturnOrderInvocat
           <RotateCcw className="size-4 text-muted-foreground" aria-hidden="true" />
           <div>
             <h3 id={headingId} className="text-sm font-medium">
-              {failure ? "Return couldn't be completed" : "Return filed"}
+              {failure
+                ? "Return couldn't be completed"
+                : paused
+                  ? "Return needs a retry"
+                  : "Return filed"}
             </h3>
             <p className="text-xs text-muted-foreground">
               Order {output.orderId}
@@ -889,6 +925,8 @@ export function AgentReturnCard({ invocation }: { invocation: ReturnOrderInvocat
           <ToneBadge tone="success">Completed</ToneBadge>
         ) : failure ? (
           <ToneBadge tone="danger">Declined</ToneBadge>
+        ) : paused ? (
+          <ToneBadge tone="danger">Needs retry</ToneBadge>
         ) : status?.state === "missing" ? (
           <ToneBadge tone="neutral">Status unavailable</ToneBadge>
         ) : status?.state === "unknown" ? (
@@ -921,6 +959,22 @@ export function AgentReturnCard({ invocation }: { invocation: ReturnOrderInvocat
             {failure}
           </p>
         )}
+        {paused && (
+          <div className="mb-3 flex flex-col items-start gap-2">
+            <p className="flex items-start gap-2 text-xs text-destructive">
+              <AlertCircle className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+              {paused.error}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Retrying continues from this step. Completed steps won&apos;t be repeated.
+            </p>
+            <Button size="sm" variant="outline" onClick={retry} disabled={retrying}>
+              {retrying ? <Spinner className="size-3.5" /> : <RotateCcw className="size-3.5" aria-hidden="true" />}
+              {retrying ? "Retrying…" : "Retry"}
+            </Button>
+            {retryError && <p className="text-xs text-destructive">{retryError}</p>}
+          </div>
+        )}
       </div>
 
       <ul className="mb-3 flex flex-col gap-1 text-xs text-muted-foreground" aria-label="Return progress">
@@ -928,12 +982,18 @@ export function AgentReturnCard({ invocation }: { invocation: ReturnOrderInvocat
           const done = completed.includes(step);
           return (
             <li key={step} className="flex items-center gap-2">
-              <CircleCheck
-                className={done ? "size-3.5 text-foreground" : "size-3.5 opacity-40"}
-                aria-hidden="true"
-              />
+              {paused?.step === step ? (
+                <AlertCircle className="size-3.5 text-destructive" aria-hidden="true" />
+              ) : (
+                <CircleCheck
+                  className={done ? "size-3.5 text-foreground" : "size-3.5 opacity-40"}
+                  aria-hidden="true"
+                />
+              )}
               {label}
-              <span className="sr-only">{done ? "(done)" : "(not done)"}</span>
+              <span className="sr-only">
+                {done ? "(done)" : paused?.step === step ? "(failed)" : "(not done)"}
+              </span>
             </li>
           );
         })}
