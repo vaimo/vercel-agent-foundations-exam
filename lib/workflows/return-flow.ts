@@ -33,6 +33,9 @@ import type { OrderItem, Product } from "@/lib/types";
  *   this return (a previous attempt may have succeeded with its response
  *   lost), so the return is never filed twice.
  *
+ * - Only one return per order can run at a time (see the claim below), so
+ *   starting the same return twice never repeats its actions.
+ *
  * Errors that retrying can't fix (unknown order, order can't be returned,
  * store validation errors) throw a prefixed `FatalError` and end the run.
  *
@@ -70,6 +73,11 @@ export type ReturnFlowResult =
       error: string;
       /** Steps that finished before the failure, for the return card. */
       completed: ReturnFlowStep[];
+      /**
+       * Set when another return for this order was already in progress: this
+       * run did nothing, and the card follows that run instead.
+       */
+      duplicateOf?: string;
     };
 
 /** Written to the run's "progress" stream; read by /api/returns/[runId]. */
@@ -102,6 +110,11 @@ const SERVICE_DOWN = "A store service didn't respond after several attempts.";
  */
 const BUSINESS = "[return] ";
 
+/** Held by the one return run allowed per order (see the claim in returnFlow). */
+export function returnClaimToken(orderId: string) {
+  return `return-order:${orderId}`;
+}
+
 function businessError(message: string): never {
   throw new FatalError(`${BUSINESS}${message}`);
 }
@@ -116,6 +129,23 @@ export async function returnFlow(orderId: string, reason: string): Promise<Retur
   "use workflow";
 
   const { workflowRunId } = getWorkflowMetadata();
+
+  // One active return per order. The token can only be held by one run at a
+  // time and is released when the run ends, so a second returnOrder call for
+  // the same order (a regenerated chat reply, or the tool step re-running
+  // after a crash) can't notify the customer or pre-authorize the refund
+  // again. It does nothing and points to the return already in progress.
+  const claim = createHook({ token: returnClaimToken(orderId) });
+  const active = await claim.getConflict();
+  if (active) {
+    console.log(`[returnFlow] order ${orderId} already has return ${active.runId} in progress`);
+    return {
+      ok: false,
+      error: `A return for order ${orderId} is already in progress.`,
+      completed: [],
+      duplicateOf: active.runId,
+    };
+  }
   const completed: ReturnFlowStep[] = [];
   let pauses = 0;
 

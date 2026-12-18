@@ -1,6 +1,7 @@
-import { getRun } from "workflow/api";
+import { getHookByToken, getRun } from "workflow/api";
 import {
   RETURN_PROGRESS_STREAM,
+  returnClaimToken,
   type ReturnFlowResult,
   type ReturnFlowStep,
   type ReturnProgress,
@@ -27,6 +28,17 @@ export async function getReturnRun(runId: string) {
   const run = getRun<ReturnFlowResult>(runId);
   if (!(await run.exists) || !(await run.workflowName).includes("returnFlow")) return null;
   return run;
+}
+
+/** The run ID of a return for this order that is still running, if any. */
+export async function activeReturnRunId(orderId: string): Promise<string | null> {
+  let runId: string;
+  try {
+    ({ runId } = await getHookByToken(returnClaimToken(orderId)));
+  } catch {
+    return null; // no return has claimed this order
+  }
+  return (await getRun(runId).status) === "running" ? runId : null;
 }
 
 /** The latest progress event the run wrote, if any. */

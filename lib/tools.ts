@@ -12,6 +12,7 @@ import {
 } from "@/lib/api";
 import type { Order, OrderItem, Product } from "@/lib/types";
 import { returnFlow } from "@/lib/workflows/return-flow";
+import { activeReturnRunId } from "@/lib/workflows/return-status";
 
 /**
  * Shopping agent tools. Every tool:
@@ -303,6 +304,23 @@ export const returnOrder = tool({
     // wait for them. The tool answers as soon as the run has started; the
     // return card follows the run's progress via /api/returns/[runId].
     try {
+      // One return per order at a time: if one is still running, don't start
+      // another (it would notify the customer and pre-authorize the refund
+      // again). The card follows the existing return instead. returnFlow
+      // also checks this itself, in case two calls race.
+      const active = await activeReturnRunId(orderId);
+      if (active) {
+        console.log(`[returnOrder] order ${orderId} already has return ${active} in progress`);
+        return {
+          ok: false as const,
+          alreadyInProgress: true as const,
+          runId: active,
+          orderId,
+          reason,
+          error: `A return for order ${orderId} is already in progress.`,
+        };
+      }
+
       const run = await start(returnFlow, [orderId, reason]);
       console.log(`[returnOrder] return workflow ${run.runId} started for order ${orderId}`);
       return { ok: true as const, runId: run.runId, orderId, reason };

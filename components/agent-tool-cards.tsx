@@ -31,6 +31,7 @@ import {
   RotateCcw,
   Shirt,
   ShoppingCart,
+  TriangleAlert,
   type LucideIcon,
 } from "lucide-react";
 import { useCart } from "@/components/cart-provider";
@@ -38,6 +39,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { cn } from "@/lib/utils";
 import type { ReturnStatus } from "@/lib/workflows/return-status";
 import type { ReturnFlowStep } from "@/lib/workflows/return-flow";
 import { formatPrice } from "@/lib/format";
@@ -637,6 +639,31 @@ const TONE_CLASSES: Record<Tone, string> = {
   neutral: "",
 };
 
+/** Tinted callout box for a warning (recoverable) or an error (final). */
+function ToneCallout({
+  tone,
+  title,
+  children,
+}: {
+  tone: "warning" | "danger";
+  title: string;
+  children?: React.ReactNode;
+}) {
+  const Icon = tone === "warning" ? TriangleAlert : AlertCircle;
+  return (
+    <div
+      className={cn("mb-3 flex gap-2.5 rounded-md border p-3 text-xs", TONE_CLASSES[tone])}
+      role={tone === "danger" ? "alert" : undefined}
+    >
+      <Icon className="mt-px size-4 shrink-0" aria-hidden="true" />
+      <div className="flex min-w-0 flex-col items-start gap-2">
+        <p className="font-medium leading-4">{title}</p>
+        {children}
+      </div>
+    </div>
+  );
+}
+
 function ToneBadge({ tone, children }: { tone: Tone; children: React.ReactNode }) {
   return (
     <Badge variant={tone === "neutral" ? "secondary" : "outline"} className={TONE_CLASSES[tone]}>
@@ -867,9 +894,18 @@ function useReturnStatus(runId: string | undefined) {
 
 export function AgentReturnCard({ invocation }: { invocation: ReturnOrderInvocation }) {
   const output = invocation.state === "output-available" ? invocation.output : undefined;
-  const { status, retry, retrying, retryError } = useReturnStatus(
-    output?.ok ? output.runId : undefined,
-  );
+  // If this order already had a return in progress, follow that one.
+  const [followRunId, setFollowRunId] = useState<string>();
+  // A request for an order whose return is still running starts nothing new:
+  // the tool answers with that return's run, which this card follows.
+  const alreadyInProgress = output && !output.ok && "alreadyInProgress" in output;
+  const ownRunId = output?.ok || alreadyInProgress ? output.runId : undefined;
+  const { status, retry, retrying, retryError } = useReturnStatus(followRunId ?? ownRunId);
+  const duplicateOf =
+    status?.state === "done" && !status.result.ok ? status.result.duplicateOf : undefined;
+  useEffect(() => {
+    if (duplicateOf) setFollowRunId(duplicateOf);
+  }, [duplicateOf]);
 
   if (isRunning(invocation.state)) {
     const id = invocation.input?.orderId;
@@ -879,12 +915,14 @@ export function AgentReturnCard({ invocation }: { invocation: ReturnOrderInvocat
     return <ToolNotice>The return wasn&apos;t filed. Please try again.</ToolNotice>;
   }
   if (!output) return null;
-  if (!output.ok) {
+  if (!output.ok && !alreadyInProgress) {
     return <ToolNotice>The return wasn&apos;t filed: {output.error}</ToolNotice>;
   }
+  // Also when the workflow itself found the return already running.
+  const showDuplicateWarning = alreadyInProgress || Boolean(followRunId);
 
   const headingId = `agent-return-${invocation.toolCallId}`;
-  const result = status?.state === "done" ? status.result : null;
+  const result = status?.state === "done" && !duplicateOf ? status.result : null;
   const filed = result?.ok ? result.return : null;
   const completed: ReturnFlowStep[] = result
     ? result.ok
@@ -926,7 +964,7 @@ export function AgentReturnCard({ invocation }: { invocation: ReturnOrderInvocat
         ) : failure ? (
           <ToneBadge tone="danger">Declined</ToneBadge>
         ) : paused ? (
-          <ToneBadge tone="danger">Needs retry</ToneBadge>
+          <ToneBadge tone="warning">Needs retry</ToneBadge>
         ) : status?.state === "missing" ? (
           <ToneBadge tone="neutral">Status unavailable</ToneBadge>
         ) : status?.state === "unknown" ? (
@@ -935,6 +973,15 @@ export function AgentReturnCard({ invocation }: { invocation: ReturnOrderInvocat
           <ToneBadge tone="warning">Processing</ToneBadge>
         )}
       </header>
+
+      {showDuplicateWarning && (
+        <ToneCallout
+          tone="warning"
+          title={`Order ${output.orderId} already had a return in progress.`}
+        >
+          <p className="opacity-90">Nothing new was filed. This card shows that return.</p>
+        </ToneCallout>
+      )}
 
       <div role="status" aria-live="polite">
         {processing && (
@@ -953,27 +1000,28 @@ export function AgentReturnCard({ invocation }: { invocation: ReturnOrderInvocat
             Your return is still processing. Check back later for its status.
           </p>
         )}
-        {failure && (
-          <p className="mb-3 flex items-start gap-2 text-xs text-destructive">
-            <AlertCircle className="mt-px size-3.5 shrink-0" aria-hidden="true" />
-            {failure}
-          </p>
-        )}
+        {failure && <ToneCallout tone="danger" title={failure} />}
         {paused && (
-          <div className="mb-3 flex flex-col items-start gap-2">
-            <p className="flex items-start gap-2 text-xs text-destructive">
-              <AlertCircle className="mt-px size-3.5 shrink-0" aria-hidden="true" />
-              {paused.error}
-            </p>
-            <p className="text-xs text-muted-foreground">
+          <ToneCallout tone="warning" title={paused.error}>
+            <p className="opacity-90">
               Retrying continues from this step. Completed steps won&apos;t be repeated.
             </p>
-            <Button size="sm" variant="outline" onClick={retry} disabled={retrying}>
-              {retrying ? <Spinner className="size-3.5" /> : <RotateCcw className="size-3.5" aria-hidden="true" />}
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 border-current/30 bg-background text-xs text-foreground"
+              onClick={retry}
+              disabled={retrying}
+            >
+              {retrying ? (
+                <Spinner className="size-3.5" />
+              ) : (
+                <RotateCcw className="size-3.5" aria-hidden="true" />
+              )}
               {retrying ? "Retrying…" : "Retry"}
             </Button>
-            {retryError && <p className="text-xs text-destructive">{retryError}</p>}
-          </div>
+            {retryError && <p className="font-medium">{retryError}</p>}
+          </ToneCallout>
         )}
       </div>
 
@@ -983,7 +1031,7 @@ export function AgentReturnCard({ invocation }: { invocation: ReturnOrderInvocat
           return (
             <li key={step} className="flex items-center gap-2">
               {paused?.step === step ? (
-                <AlertCircle className="size-3.5 text-destructive" aria-hidden="true" />
+                <TriangleAlert className="size-3.5 text-orange-600 dark:text-orange-400" aria-hidden="true" />
               ) : (
                 <CircleCheck
                   className={done ? "size-3.5 text-foreground" : "size-3.5 opacity-40"}
