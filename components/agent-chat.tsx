@@ -1,15 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useChat } from "@ai-sdk/react";
+import { WorkflowChatTransport } from "@ai-sdk/workflow/client";
 import {
-  DefaultChatTransport,
   isToolUIPart,
   lastAssistantMessageIsCompleteWithToolCalls,
   type DynamicToolUIPart,
   type ToolUIPart,
 } from "ai";
-import { AlertCircle, Check, ShoppingBag } from "lucide-react";
+import { AlertCircle, Check, RotateCcw, ShoppingBag } from "lucide-react";
 import {
   Conversation,
   ConversationContent,
@@ -55,6 +55,37 @@ const SUGGESTIONS = [
   "I'd like to return an order",
 ];
 
+// Each chat turn runs as a durable workflow (lib/workflows/chat-flow.ts).
+// The browser keeps the conversation and the ID of the run still streaming,
+// so a reload or dropped connection reconnects to that run instead of losing
+// the reply. Only the shopper's own chat is stored, in their own browser.
+const MESSAGES_KEY = "ship-it-shop:chat-messages";
+const RUN_KEY = "ship-it-shop:chat-run-id";
+const MAX_STORED_MESSAGES = 50;
+
+function readStoredMessages(): ShoppingAgentUIMessage[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(MESSAGES_KEY) ?? "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+const transport = new WorkflowChatTransport<ShoppingAgentUIMessage>({
+  api: "/api/chat",
+  onChatSendMessage: (response) => {
+    const runId = response.headers.get("x-workflow-run-id");
+    if (runId) localStorage.setItem(RUN_KEY, runId);
+  },
+  onChatEnd: () => localStorage.removeItem(RUN_KEY),
+  prepareReconnectToStreamRequest: ({ api, ...rest }) => {
+    const runId = localStorage.getItem(RUN_KEY);
+    if (!runId) throw new Error("No chat reply to resume.");
+    return { ...rest, api: `/api/chat/${encodeURIComponent(runId)}/stream` };
+  },
+});
+
 /** Fallback progress line for tools without a card; never shows tool names. */
 function ToolStatus({ part }: { part: ToolUIPart | DynamicToolUIPart }) {
   const [running, done] = ["Working…", "Done"];
@@ -70,17 +101,64 @@ function ToolStatus({ part }: { part: ToolUIPart | DynamicToolUIPart }) {
   );
 }
 
+/**
+ * Loads the saved conversation after mount (localStorage isn't available
+ * during server rendering), then mounts the chat with it.
+ */
 export function AgentChat() {
+  const [saved, setSaved] = useState<{
+    messages: ShoppingAgentUIMessage[];
+    resume: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    setSaved({
+      messages: readStoredMessages(),
+      resume: Boolean(localStorage.getItem(RUN_KEY)),
+    });
+  }, []);
+
+  if (!saved) return null;
+  return <ChatSession initialMessages={saved.messages} resume={saved.resume} />;
+}
+
+function ChatSession({
+  initialMessages,
+  resume,
+}: {
+  initialMessages: ShoppingAgentUIMessage[];
+  resume: boolean;
+}) {
   const [input, setInput] = useState("");
 
-  const { messages, sendMessage, status, stop, error, regenerate, addToolOutput } =
+  const { messages, setMessages, sendMessage, status, stop, error, regenerate, addToolOutput } =
     useChat<ShoppingAgentUIMessage>({
-      transport: new DefaultChatTransport({ api: "/api/chat" }),
+      transport,
+      messages: initialMessages,
+      // Reconnect to a reply that was still streaming when the page was
+      // closed or the connection dropped.
+      resume,
       // Resume the agent once the shopper answers a client-side tool (the return form).
       sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls,
     });
 
   const busy = status === "submitted" || status === "streaming";
+
+  // Save the conversation as soon as a message is sent and when a reply has
+  // finished, never mid-stream: after a reload, the unfinished reply comes
+  // back from the workflow run instead.
+  useEffect(() => {
+    if (status === "streaming") return;
+    if (messages.length === 0) localStorage.removeItem(MESSAGES_KEY);
+    else localStorage.setItem(MESSAGES_KEY, JSON.stringify(messages.slice(-MAX_STORED_MESSAGES)));
+  }, [messages, status]);
+
+  const newChat = () => {
+    if (busy) return;
+    setMessages([]);
+    localStorage.removeItem(MESSAGES_KEY);
+    localStorage.removeItem(RUN_KEY);
+  };
 
   const send = (text: string) => {
     const trimmed = text.trim();
@@ -209,7 +287,21 @@ export function AgentChat() {
             />
           </PromptInputBody>
           <PromptInputFooter>
-            <PromptInputTools />
+            <PromptInputTools>
+              {messages.length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-8 gap-1.5 px-2 text-xs text-muted-foreground"
+                  onClick={newChat}
+                  disabled={busy}
+                >
+                  <RotateCcw className="size-3.5" aria-hidden="true" />
+                  New chat
+                </Button>
+              )}
+            </PromptInputTools>
             <PromptInputSubmit
               status={status}
               onStop={stop}

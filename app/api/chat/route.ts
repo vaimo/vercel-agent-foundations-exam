@@ -1,7 +1,13 @@
-import { createAgentUIStreamResponse, type UIMessage } from "ai";
-import { shoppingAgent } from "@/lib/agent";
+import { createModelCallToUIChunkTransform } from "@ai-sdk/workflow";
+import { createUIMessageStreamResponse, type UIMessage } from "ai";
+import { start } from "workflow/api";
+import { chatFlow } from "@/lib/workflows/chat-flow";
 
-export const maxDuration = 60;
+// Never forward raw provider/server errors (they can contain config details).
+const safeError = (error: unknown) => {
+  console.error("[chat] stream error:", error);
+  return "Sorry, something went wrong on our side. Please try again.";
+};
 
 export async function POST(req: Request) {
   let messages: UIMessage[];
@@ -13,13 +19,11 @@ export async function POST(req: Request) {
     return Response.json({ error: "Invalid chat request." }, { status: 400 });
   }
 
-  return createAgentUIStreamResponse({
-    agent: shoppingAgent,
-    uiMessages: messages,
-    // Never forward raw provider/server errors (they can contain config details).
-    onError: (error) => {
-      console.error("[chat] stream error:", error);
-      return "Sorry, something went wrong on our side. Please try again.";
-    },
+  // Each turn is its own durable run. The run ID goes back in a header so the
+  // client can reconnect to this run's stream if the connection drops.
+  const run = await start(chatFlow, [messages]);
+  return createUIMessageStreamResponse({
+    stream: run.readable.pipeThrough(createModelCallToUIChunkTransform({ onError: safeError })),
+    headers: { "x-workflow-run-id": run.runId },
   });
 }

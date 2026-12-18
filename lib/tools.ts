@@ -1,5 +1,6 @@
 import { tool } from "ai";
 import { z } from "zod";
+import { getStepMetadata } from "workflow";
 import { start } from "workflow/api";
 import {
   ApiRequestError,
@@ -18,12 +19,36 @@ import { returnFlow } from "@/lib/workflows/return-flow";
  * - calls the server-only store API helpers (the bypass secret never leaves
  *   the server and is never part of a tool result),
  * - returns `{ ok: false, error }` with a short, customer-safe message instead
- *   of throwing, so the agent can explain failures instead of inventing results.
+ *   of throwing, so the agent can explain failures instead of inventing results,
+ * - runs as a durable workflow step ("use step"): its result is recorded in the
+ *   chat run, and transient store errors are retried before giving up.
  */
 
 type ToolError = { ok: false; error: string; notFound?: boolean };
 
+/**
+ * Network errors, 5xx and 429 may pass: throw them while the step has
+ * attempts left, so the workflow retries the tool call. On the last attempt
+ * (or for errors retrying can't fix) the tool answers with a safe error.
+ */
+function retryIfTransient(err: unknown, what: string) {
+  const transient =
+    !(err instanceof ApiRequestError) || err.status >= 500 || err.status === 429;
+  if (!transient) return;
+  let attempt: number, maxAttempts: number;
+  try {
+    ({ attempt, maxAttempts } = getStepMetadata());
+  } catch {
+    return; // not running as a workflow step
+  }
+  if (attempt < maxAttempts) {
+    console.log(`[tools] ${what} failed (attempt ${attempt}/${maxAttempts}); retrying`);
+    throw err;
+  }
+}
+
 function toToolError(err: unknown, what: string): ToolError {
+  retryIfTransient(err, what);
   if (err instanceof ApiRequestError) {
     if (err.status === 404) {
       return { ok: false, notFound: true, error: `${what} was not found.` };
@@ -132,6 +157,7 @@ export const searchProducts = tool({
       .describe("Results page, starting at 1. Use page 2, 3, … to keep browsing when hasMore is true."),
   }),
   execute: async ({ query, category: rawCategory, limit, page }) => {
+    "use step";
     let category = rawCategory || undefined;
     if (category) {
       // Only filter by categories that exist in the store right now. Accept
@@ -177,6 +203,7 @@ export const getAllCategories = tool({
     "List the store's product categories with product counts. Use to answer what kinds of products exist and to find a valid category slug before searchProducts.",
   inputSchema: z.object({}),
   execute: async () => {
+    "use step";
     try {
       const categories = await getCategories({ fresh: true });
       return {
@@ -201,6 +228,7 @@ export const getProductDetails = tool({
       .describe("The product id or slug, e.g. 'hoodie_001' or 'black-pullover-hoodie'."),
   }),
   execute: async ({ productId }) => {
+    "use step";
     try {
       const product = await getProductById(productId);
       // Stock is best-effort: product facts are still useful if it fails.
@@ -229,6 +257,7 @@ export const getOrderDetails = tool({
     "Look up an order by its ID: status, date, items, and totals (integer cents). Use before discussing or returning an order. Never guess order contents.",
   inputSchema: z.object({ orderId: orderIdSchema }),
   execute: async ({ orderId }) => {
+    "use step";
     try {
       return { ok: true as const, order: summarizeOrder(await getOrder(orderId)) };
     } catch (err) {
@@ -268,6 +297,7 @@ export const returnOrder = tool({
       .describe("The customer's reason for the return, in their words."),
   }),
   execute: async ({ orderId, reason }) => {
+    "use step";
     // The return runs as its own durable workflow (lib/workflows/return-flow.ts):
     // its steps retry on failure and survive restarts, and the chat doesn't
     // wait for them. The tool answers as soon as the run has started; the
