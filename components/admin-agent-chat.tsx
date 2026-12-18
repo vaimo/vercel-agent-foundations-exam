@@ -25,6 +25,7 @@ import { Suggestion, Suggestions } from "@/components/ai-elements/suggestion";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { AdminBashCard } from "@/components/admin-bash-card";
+import { AdminMemoryNote } from "@/components/admin-memory-note";
 import { AdminToolActivity } from "@/components/admin-tool-activity";
 import type { AdminAgentUIMessage } from "@/lib/admin-agent";
 
@@ -148,7 +149,7 @@ function AdminChatSession({
             <ConversationEmptyState
               icon={<Bot className="size-8" aria-hidden="true" />}
               title="Investigate store operations"
-              description="Ask about support tickets, returns, inventory or sales. Data access is read-only."
+              description="Ask about support tickets, returns, inventory or sales. Data access is read-only. Tell me your preferences or corrections and I'll remember them in later conversations."
             />
           ) : (
             messages.map((m) => (
@@ -158,6 +159,9 @@ function AdminChatSession({
                     const key = `${m.id}-${i}`;
                     if (p.type === "text") {
                       return <MessageResponse key={key}>{p.text}</MessageResponse>;
+                    }
+                    if (p.type === "tool-remember") {
+                      return <AdminMemoryNote key={key} part={p} />;
                     }
                     if (p.type === "tool-bash") {
                       return <AdminBashCard key={key} part={p} />;
