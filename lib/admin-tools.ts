@@ -2,6 +2,7 @@ import { tool } from "ai";
 import { z } from "zod";
 import {
   getBackOfficeReturns,
+  getBackOfficeStock,
   getBackOfficeSupportTickets,
 } from "@/lib/api";
 import type { Return, SupportTicket } from "@/lib/types";
@@ -146,7 +147,47 @@ export const getReturnsHistory = tool({
   },
 });
 
+export const getInventoryStock = tool({
+  description:
+    "Read current inventory (read-only): units in stock per product. Filter by product IDs, low stock " +
+    "(1–5 units) and availability (in stock / sold out). Results are paginated: check meta.pagination and " +
+    "request the next page when hasNextPage is true.",
+  inputSchema: z.object({
+    productIds: z
+      .array(z.string().trim().min(1).max(100))
+      .max(100)
+      .optional()
+      .describe("Restrict to these product IDs (e.g. tumbler_001)."),
+    lowStock: z.boolean().optional().describe("true: only products with 1–5 units; false: exclude them."),
+    inStock: z.boolean().optional().describe("true: only products with at least one unit; false: only sold out."),
+    page: z.number().int().min(1).max(1000).optional().describe("1-based page, default 1"),
+    limit: z.number().int().min(1).max(200).optional().describe("1–200 per page, default 50"),
+  }),
+  execute: async (input) => {
+    "use step";
+    try {
+      const { data, meta } = await getBackOfficeStock(input);
+      return {
+        ok: true as const,
+        meta,
+        stock: data.map((s) => ({
+          productId: s.productId,
+          name: s.product.name,
+          category: s.product.category,
+          stock: s.stock,
+          inStock: s.inStock,
+          lowStock: s.lowStock,
+          updatedAt: s.updatedAt,
+        })),
+      };
+    } catch (err) {
+      return toToolError(err, "The inventory");
+    }
+  },
+});
+
 export const adminTools = {
   getSupportTickets,
   getReturnsHistory,
+  getInventoryStock,
 };
