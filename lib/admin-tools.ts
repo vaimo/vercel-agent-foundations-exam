@@ -2,6 +2,7 @@ import { tool } from "ai";
 import { z } from "zod";
 import {
   getBackOfficeReturns,
+  getBackOfficeSales,
   getBackOfficeStock,
   getBackOfficeSupportTickets,
 } from "@/lib/api";
@@ -186,8 +187,52 @@ export const getInventoryStock = tool({
   },
 });
 
+export const getSalesAnalytics = tool({
+  description:
+    "Read sales per product for a date range (read-only): units sold, order count and revenue (cents). " +
+    "Optionally restrict to one product. meta has the window used, its length in days, the currency and totals.",
+  inputSchema: z.object({
+    from,
+    to,
+    productId: z
+      .string()
+      .trim()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe("Restrict to one product ID (e.g. hoodie_001). Use searchCatalog to find it."),
+  }),
+  execute: async (input) => {
+    "use step";
+    const invalid = badRange(input);
+    if (invalid) return invalid;
+    try {
+      const { data, meta } = await getBackOfficeSales(input);
+      return {
+        ok: true as const,
+        meta,
+        sales: data.map((r) => ({
+          productId: r.productId,
+          name: r.product.name,
+          category: r.product.category,
+          price: r.product.price,
+          unitsSold: r.unitsSold,
+          ordersCount: r.ordersCount,
+          revenue: r.revenue,
+        })),
+      };
+    } catch (err) {
+      return toToolError(
+        err,
+        input.productId ? `Sales for product "${input.productId}"` : "The sales analytics",
+      );
+    }
+  },
+});
+
 export const adminTools = {
   getSupportTickets,
   getReturnsHistory,
   getInventoryStock,
+  getSalesAnalytics,
 };
