@@ -153,6 +153,18 @@ function ChatSession({
     else localStorage.setItem(MESSAGES_KEY, JSON.stringify(messages.slice(-MAX_STORED_MESSAGES)));
   }, [messages, status]);
 
+  // Stop means stop: cut the stream, cancel the run on the server (no more
+  // model or tool calls) and forget it, so a refresh doesn't resume it.
+  // What was already shown stays in the conversation.
+  const stopReply = () => {
+    const runId = localStorage.getItem(RUN_KEY);
+    localStorage.removeItem(RUN_KEY);
+    stop();
+    if (runId) {
+      fetch(`/api/chat/${encodeURIComponent(runId)}`, { method: "DELETE" }).catch(() => {});
+    }
+  };
+
   const newChat = () => {
     if (busy) return;
     setMessages([]);
@@ -304,7 +316,7 @@ function ChatSession({
             </PromptInputTools>
             <PromptInputSubmit
               status={status}
-              onStop={stop}
+              onStop={stopReply}
               disabled={!busy && !input.trim()}
             />
           </PromptInputFooter>
