@@ -624,10 +624,49 @@ function formatDate(iso: string) {
   return Number.isNaN(d.getTime()) ? iso : dateFormat.format(d);
 }
 
+type Tone = "success" | "warning" | "danger" | "neutral";
+
+// Soft tinted badges with dark text: readable (WCAG AA) in light and dark mode.
+const TONE_CLASSES: Record<Tone, string> = {
+  success:
+    "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300",
+  warning:
+    "border-orange-200 bg-orange-50 text-orange-800 dark:border-orange-500/30 dark:bg-orange-500/15 dark:text-orange-300",
+  danger:
+    "border-red-200 bg-red-50 text-red-800 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300",
+  neutral: "",
+};
+
+function ToneBadge({ tone, children }: { tone: Tone; children: React.ReactNode }) {
+  return (
+    <Badge variant={tone === "neutral" ? "secondary" : "outline"} className={TONE_CLASSES[tone]}>
+      {children}
+    </Badge>
+  );
+}
+
+const STATUS_TONES: Record<string, Tone> = {
+  fulfilled: "success",
+  delivered: "success",
+  completed: "success",
+  approved: "success",
+  refunded: "success",
+  pending: "warning",
+  processing: "warning",
+  shipped: "warning",
+  in_transit: "warning",
+  requested: "warning",
+  received: "warning",
+  cancelled: "danger",
+  rejected: "danger",
+  declined: "danger",
+  failed: "danger",
+};
+
+/** Order or return status from the store: green done, orange in progress, red stopped. */
 function StatusBadge({ status }: { status: string }) {
   const label = status.charAt(0).toUpperCase() + status.slice(1).replace(/_/g, " ");
-  const variant = status === "cancelled" || status === "rejected" ? "destructive" : "secondary";
-  return <Badge variant={variant}>{label}</Badge>;
+  return <ToneBadge tone={STATUS_TONES[status.toLowerCase()] ?? "neutral"}>{label}</ToneBadge>;
 }
 
 type LineItem = {
@@ -758,7 +797,7 @@ const RETURN_POLL_LIMIT = 80; // about 2 minutes
  * the card polls /api/returns/[runId] until the run has a result.
  */
 function useReturnStatus(runId: string | undefined) {
-  const [status, setStatus] = useState<ReturnStatus | { state: "unknown" } | null>(null);
+  const [status, setStatus] = useState<ReturnStatus | { state: "unknown" | "missing" } | null>(null);
 
   useEffect(() => {
     if (!runId) return;
@@ -770,6 +809,11 @@ function useReturnStatus(runId: string | undefined) {
       polls += 1;
       try {
         const res = await fetch(`/api/returns/${encodeURIComponent(runId)}`, { cache: "no-store" });
+        if (res.status === 404) {
+          // The run is no longer stored (e.g. local dev data was cleared).
+          if (!cancelled) setStatus({ state: "missing" });
+          return;
+        }
         if (res.ok) {
           const next = (await res.json()) as ReturnStatus;
           if (cancelled) return;
@@ -842,11 +886,15 @@ export function AgentReturnCard({ invocation }: { invocation: ReturnOrderInvocat
           </div>
         </div>
         {filed ? (
-          <StatusBadge status={filed.status} />
+          <ToneBadge tone="success">Completed</ToneBadge>
         ) : failure ? (
-          <Badge variant="destructive">Not completed</Badge>
+          <ToneBadge tone="danger">Declined</ToneBadge>
+        ) : status?.state === "missing" ? (
+          <ToneBadge tone="neutral">Status unavailable</ToneBadge>
+        ) : status?.state === "unknown" ? (
+          <ToneBadge tone="warning">Still processing</ToneBadge>
         ) : (
-          <Badge variant="secondary">Processing</Badge>
+          <ToneBadge tone="warning">Processing</ToneBadge>
         )}
       </header>
 
@@ -855,6 +903,11 @@ export function AgentReturnCard({ invocation }: { invocation: ReturnOrderInvocat
           <p className="mb-3 flex items-center gap-2 text-xs text-muted-foreground">
             <Spinner className="size-3.5" />
             We&apos;re processing your return in the background. You can keep shopping.
+          </p>
+        )}
+        {status?.state === "missing" && (
+          <p className="mb-3 text-xs text-muted-foreground">
+            This return&apos;s progress can&apos;t be shown anymore.
           </p>
         )}
         {status?.state === "unknown" && (
