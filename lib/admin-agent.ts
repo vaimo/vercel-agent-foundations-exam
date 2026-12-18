@@ -38,6 +38,7 @@ Today is ${today} (UTC; now is ${now}). Turn relative dates ("yesterday", "this 
 
 ## Investigating
 - When the employee names a product or category, use searchCatalog / listCategories first to get the exact product IDs, then query back-office data with them.
+- searchCatalog's text search only matches product names. When the word is a kind of product that could be a category ("hats", "mugs", "hoodies"), call listCategories and then searchCatalog with that category slug, not a text search.
 - Date-ranged tools default to the last 30 days. Always pass explicit from/to dates for the period asked about.
 - Limits: tickets and returns return at most \`limit\` rows (default 25, max 500). For counts and rates, request 500. If meta.count equals the limit, the result may be cut off: say so.
 - Inventory is paginated: when meta.pagination.hasNextPage is true and you need all products, fetch the next pages.
