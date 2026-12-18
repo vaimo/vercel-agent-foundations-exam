@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useChat } from "@ai-sdk/react";
 import { WorkflowChatTransport } from "@ai-sdk/workflow/client";
 import { isToolUIPart } from "ai";
-import { AlertCircle, Bot } from "lucide-react";
+import { AlertCircle, Bot, RotateCcw } from "lucide-react";
 import {
   Conversation,
   ConversationContent,
@@ -39,15 +39,52 @@ const SUGGESTIONS = [
 ];
 
 // Each turn runs as a durable workflow (lib/workflows/admin-chat-flow.ts).
+// The employee's browser keeps the conversation, so a reload continues it;
+// "New conversation" starts over. Admin keys are separate from the shop's.
+const MESSAGES_KEY = "ship-it-shop:admin-chat-messages";
+const MAX_STORED_MESSAGES = 60;
+
+function readStoredMessages(): AdminAgentUIMessage[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(MESSAGES_KEY) ?? "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 const transport = new WorkflowChatTransport<AdminAgentUIMessage>({ api: "/api/admin/chat" });
 
+/**
+ * Loads the saved conversation after mount (localStorage isn't available
+ * during server rendering), then mounts the chat with it.
+ */
 export function AdminAgentChat() {
+  const [saved, setSaved] = useState<AdminAgentUIMessage[] | null>(null);
+  useEffect(() => setSaved(readStoredMessages()), []);
+  if (!saved) return null;
+  return <AdminChatSession initialMessages={saved} />;
+}
+
+function AdminChatSession({ initialMessages }: { initialMessages: AdminAgentUIMessage[] }) {
   const [input, setInput] = useState("");
-  const { messages, sendMessage, status, stop, error, regenerate } = useChat<AdminAgentUIMessage>({
-    transport,
-  });
+  const { messages, setMessages, sendMessage, status, stop, error, regenerate } =
+    useChat<AdminAgentUIMessage>({ transport, messages: initialMessages });
 
   const busy = status === "submitted" || status === "streaming";
+
+  // Save when a message is sent and when a reply has finished, never mid-stream.
+  useEffect(() => {
+    if (status === "streaming") return;
+    if (messages.length === 0) localStorage.removeItem(MESSAGES_KEY);
+    else localStorage.setItem(MESSAGES_KEY, JSON.stringify(messages.slice(-MAX_STORED_MESSAGES)));
+  }, [messages, status]);
+
+  const newConversation = () => {
+    if (busy) return;
+    setMessages([]);
+    localStorage.removeItem(MESSAGES_KEY);
+  };
 
   const send = (text: string) => {
     const trimmed = text.trim();
@@ -136,7 +173,21 @@ export function AdminAgentChat() {
             />
           </PromptInputBody>
           <PromptInputFooter>
-            <PromptInputTools />
+            <PromptInputTools>
+              {messages.length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-8 gap-1.5 px-2 text-xs text-muted-foreground"
+                  onClick={newConversation}
+                  disabled={busy}
+                >
+                  <RotateCcw className="size-3.5" aria-hidden="true" />
+                  New conversation
+                </Button>
+              )}
+            </PromptInputTools>
             <PromptInputSubmit status={status} onStop={stop} disabled={!busy && !input.trim()} />
           </PromptInputFooter>
         </PromptInput>
