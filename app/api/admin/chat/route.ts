@@ -1,16 +1,33 @@
-/**
- * This is where the admin chat API route will live.
- *
- * During the workshop you'll wire this up to the workflow in
- * `lib/workflows/admin-chat-flow.ts` using `start()` from `workflow/api` and
- * `createUIMessageStreamResponse` from `ai`. The chat panel in
- * `components/admin-agent-chat.tsx` posts here once you wire it up with `useChat`.
- *
- * Workshop docs: https://ship-sf-agent-foundations-docs.vercel.app/docs/admin-setup
- */
+import { createModelCallToUIChunkTransform } from "@ai-sdk/workflow";
+import { createUIMessageStreamResponse, type UIMessage } from "ai";
+import { start } from "workflow/api";
+import { adminChatFlow } from "@/lib/workflows/admin-chat-flow";
 
-export const POST = async () =>
-  new Response(
-    "Not implemented yet — finish the Admin Agent Setup workshop step to enable this route.",
-    { status: 501 },
-  );
+// proxy.ts only lets signed-in admins reach /api/admin/*.
+
+// Never forward raw provider/server errors (they can contain config details).
+const safeError = (error: unknown) => {
+  console.error("[admin-chat] stream error:", error);
+  return "Something went wrong while answering. Please try again.";
+};
+
+export async function POST(req: Request) {
+  let messages: UIMessage[];
+  try {
+    const body = (await req.json()) as { messages?: unknown };
+    if (!Array.isArray(body.messages) || body.messages.length === 0) {
+      throw new Error("messages missing");
+    }
+    messages = body.messages as UIMessage[];
+  } catch {
+    return Response.json({ error: "Invalid chat request." }, { status: 400 });
+  }
+
+  // Each turn is its own durable run. "now" is fixed when the turn starts so
+  // a retried or resumed run interprets "yesterday" the same way.
+  const run = await start(adminChatFlow, [messages, { now: new Date().toISOString() }]);
+  return createUIMessageStreamResponse({
+    stream: run.readable.pipeThrough(createModelCallToUIChunkTransform({ onError: safeError })),
+    headers: { "x-workflow-run-id": run.runId },
+  });
+}
