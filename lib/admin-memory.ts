@@ -42,21 +42,40 @@ export async function readAdminMemory(): Promise<AdminMemory> {
 export const MEMORY_KINDS = ["preference", "correction", "business_context"] as const;
 export type MemoryKind = (typeof MEMORY_KINDS)[number];
 
+// Runs inside the sandbox: holds an exclusive lock while it checks for the
+// same note and appends, so parallel saves can't overwrite each other.
+const APPEND_SCRIPT = `
+import fcntl, re, sys
+path, line, note = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(path, "a+", encoding="utf-8") as f:
+    fcntl.flock(f, fcntl.LOCK_EX)
+    f.seek(0)
+    text = f.read()
+    saved = {re.sub(r"^- \\[[^\\]]*\\] \\([^)]*\\) ", "", l).strip().lower() for l in text.splitlines()}
+    if note.lower() in saved:
+        print("duplicate")
+    else:
+        if text and not text.endswith("\\n"):
+            f.write("\\n")
+        f.write(line + "\\n")
+        print("added")
+`;
+
 /**
- * Append one note to the memory file as "- [YYYY-MM-DD] (kind) note".
- * Returns false when the same note is already saved.
+ * Append one note to the memory file as "- [YYYY-MM-DD] (kind) note",
+ * atomically. `added` is false when the same note is already saved.
  */
 export async function appendAdminMemory(kind: MemoryKind, note: string): Promise<{ added: boolean; line: string }> {
-  const sandbox = await getAdminSandbox();
-  const buffer = await sandbox.readFileToBuffer({ path: MEMORY_PATH });
-  const current = buffer ? new TextDecoder().decode(buffer) : "";
   const clean = note.replace(/\s+/g, " ").trim();
-  const duplicate = current
-    .split("\n")
-    .some((l) => l.replace(/^- \[[^\]]*\] \([^)]*\) /, "").trim().toLowerCase() === clean.toLowerCase());
   const line = `- [${new Date().toISOString().slice(0, 10)}] (${kind}) ${clean}`;
-  if (duplicate) return { added: false, line };
-  const next = `${current}${current && !current.endsWith("\n") ? "\n" : ""}${line}\n`;
-  await sandbox.writeFiles([{ path: MEMORY_PATH, content: next }]);
-  return { added: true, line };
+  const sandbox = await getAdminSandbox();
+  // The note goes in as an argument, never into the shell or the script.
+  const result = await sandbox.runCommand("python3", ["-c", APPEND_SCRIPT, MEMORY_PATH, line, clean], {
+    timeoutMs: 15_000,
+  });
+  const out = (await result.stdout()).trim();
+  if (result.exitCode !== 0 || (out !== "added" && out !== "duplicate")) {
+    throw new Error(`memory append failed (exit ${result.exitCode}): ${(await result.stderr()).slice(0, 300)}`);
+  }
+  return { added: out === "added", line };
 }
