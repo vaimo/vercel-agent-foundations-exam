@@ -1,6 +1,7 @@
 import { WorkflowAgent, type ModelCallStreamPart } from "@ai-sdk/workflow";
 import { convertToModelMessages, isStepCount, type UIMessage } from "ai";
 import { getWritable } from "workflow";
+import { endFailedReply } from "@/lib/workflows/end-failed-reply";
 import { SHOPPING_INSTRUCTIONS, SHOPPING_MAX_STEPS, SHOPPING_MODEL } from "@/lib/agent";
 import { shoppingTools } from "@/lib/tools";
 
@@ -16,15 +17,21 @@ import { shoppingTools } from "@/lib/tools";
 export async function chatFlow(messages: UIMessage[]) {
   "use workflow";
 
-  const agent = new WorkflowAgent({
-    model: SHOPPING_MODEL,
-    instructions: SHOPPING_INSTRUCTIONS,
-    tools: shoppingTools,
-    stopWhen: isStepCount(SHOPPING_MAX_STEPS),
-  });
+  try {
+    const agent = new WorkflowAgent({
+      model: SHOPPING_MODEL,
+      instructions: SHOPPING_INSTRUCTIONS,
+      tools: shoppingTools,
+      stopWhen: isStepCount(SHOPPING_MAX_STEPS),
+    });
 
-  await agent.stream({
-    messages: await convertToModelMessages(messages),
-    writable: getWritable<ModelCallStreamPart>(),
-  });
+    await agent.stream({
+      messages: await convertToModelMessages(messages),
+      writable: getWritable<ModelCallStreamPart>(),
+    });
+  } catch (error) {
+    // Close the reply with an error instead of leaving the chat waiting.
+    await endFailedReply("chat", error instanceof Error ? `${error.name}: ${error.message}` : String(error));
+    throw error;
+  }
 }
