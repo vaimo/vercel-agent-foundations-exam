@@ -7,6 +7,7 @@
 import { AlertCircle, BookmarkCheck } from "lucide-react";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
 import { Spinner } from "@/components/ui/spinner";
+import { isRetryNotice } from "@/lib/retry-notice";
 import { cn } from "@/lib/utils";
 
 const KIND_LABELS: Record<string, string> = {
@@ -19,11 +20,15 @@ type RememberOutput = { ok: boolean; saved?: boolean; alreadySaved?: boolean; er
 
 export function AdminMemoryNote({ part }: { part: ToolUIPart | DynamicToolUIPart }) {
   const input = (part.input ?? {}) as { kind?: string; note?: string };
-  const running = part.state === "input-streaming" || part.state === "input-available";
-  const output = part.state === "output-available" ? (part.output as RememberOutput) : null;
+  // While the save is retried, the note gets a temporary "retrying" result.
+  const retry = part.state === "output-available" && isRetryNotice(part.output) ? part.output : null;
+  const running = part.state === "input-streaming" || part.state === "input-available" || retry !== null;
+  const output = part.state === "output-available" && !retry ? (part.output as RememberOutput) : null;
   const failed = part.state === "output-error" || (output !== null && !output.ok);
 
-  const title = running
+  const title = retry
+    ? `Saving to memory… retrying (attempt ${retry.attempt} of ${retry.maxAttempts})`
+    : running
     ? "Saving to memory…"
     : failed
       ? "Couldn't save to memory"

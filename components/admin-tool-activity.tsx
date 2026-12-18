@@ -8,6 +8,7 @@
 import { getToolName, type DynamicToolUIPart, type ToolUIPart } from "ai";
 import { AlertCircle, Check } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
+import { isRetryNotice } from "@/lib/retry-notice";
 import { cn } from "@/lib/utils";
 
 type AnyToolPart = ToolUIPart | DynamicToolUIPart;
@@ -58,7 +59,10 @@ export function AdminToolActivity({ part }: { part: AnyToolPart }) {
   const name = getToolName(part);
   const label = LABELS[name] ?? name;
   const filters = filtersOf(part.input);
-  const output = part.state === "output-available" ? (part.output as Record<string, unknown>) : null;
+  // While a step is retried, its row gets a temporary "retrying" result.
+  const retry = part.state === "output-available" && isRetryNotice(part.output) ? part.output : null;
+  const output =
+    part.state === "output-available" && !retry ? (part.output as Record<string, unknown>) : null;
   const failed =
     part.state === "output-error" || (output !== null && output.ok === false);
   const errorText =
@@ -67,7 +71,7 @@ export function AdminToolActivity({ part }: { part: AnyToolPart }) {
       : failed
         ? String(output?.error ?? "This data couldn't be loaded.")
         : null;
-  const running = part.state === "input-streaming" || part.state === "input-available";
+  const running = part.state === "input-streaming" || part.state === "input-available" || retry !== null;
 
   return (
     <div
@@ -79,15 +83,23 @@ export function AdminToolActivity({ part }: { part: AnyToolPart }) {
     >
       <div className="flex items-center gap-2">
         {running ? (
-          <Spinner className="size-3.5" />
+          <Spinner className={cn("size-3.5", retry && "text-amber-600 dark:text-amber-400")} />
         ) : failed ? (
           <AlertCircle className="size-3.5" aria-hidden="true" />
         ) : (
           <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
         )}
         <span className="font-medium">{label}</span>
-        <span className="text-muted-foreground">
-          {running ? "Reading…" : failed ? "Failed" : output ? summaryOf(output) : ""}
+        <span className={cn(retry ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground")}>
+          {retry
+            ? `Retrying… (attempt ${retry.attempt} of ${retry.maxAttempts})`
+            : running
+              ? "Reading…"
+              : failed
+                ? "Failed"
+                : output
+                  ? summaryOf(output)
+                  : ""}
         </span>
       </div>
       {filters.length > 0 && (

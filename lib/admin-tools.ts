@@ -11,6 +11,7 @@ import {
 } from "@/lib/api";
 import type { Return, SupportTicket } from "@/lib/types";
 import { retryIfTransient, toToolError } from "@/lib/tool-errors";
+import { withRetryNotice } from "@/lib/step-retry-notice";
 import { getAdminSandbox, runInSandbox, SANDBOX_HOME } from "@/lib/sandbox";
 import { appendAdminMemory, MEMORY_KINDS, MEMORY_PATH } from "@/lib/admin-memory";
 
@@ -141,20 +142,22 @@ export const getSupportTickets = tool({
     limit: z.number().int().min(1).max(500).optional().describe("1–500, default 25"),
     saveAs,
   }),
-  execute: async ({ saveAs: name, ...input }) => {
+  execute: async ({ saveAs: name, ...input }, { toolCallId }) => {
     "use step";
-    const invalid = badRange(input);
-    if (invalid) return invalid;
-    try {
-      const { data, meta } = await getBackOfficeSupportTickets(input);
-      return await withSandboxCopy(
-        { ok: true as const, meta, tickets: data.map(summarizeTicket) },
-        "tickets",
-        name,
-      );
-    } catch (err) {
-      return toToolError(err, "The support ticket list");
-    }
+    return withRetryNotice(toolCallId, "getSupportTickets", async () => {
+      const invalid = badRange(input);
+      if (invalid) return invalid;
+      try {
+        const { data, meta } = await getBackOfficeSupportTickets(input);
+        return await withSandboxCopy(
+          { ok: true as const, meta, tickets: data.map(summarizeTicket) },
+          "tickets",
+          name,
+        );
+      } catch (err) {
+        return toToolError(err, "The support ticket list");
+      }
+    });
   },
 });
 
@@ -190,20 +193,22 @@ export const getReturnsHistory = tool({
     limit: z.number().int().min(1).max(500).optional().describe("1–500, default 25"),
     saveAs,
   }),
-  execute: async ({ saveAs: name, ...input }) => {
+  execute: async ({ saveAs: name, ...input }, { toolCallId }) => {
     "use step";
-    const invalid = badRange(input);
-    if (invalid) return invalid;
-    try {
-      const { data, meta } = await getBackOfficeReturns(input);
-      return await withSandboxCopy(
-        { ok: true as const, meta, returns: data.map(summarizeReturn) },
-        "returns",
-        name,
-      );
-    } catch (err) {
-      return toToolError(err, "The returns history");
-    }
+    return withRetryNotice(toolCallId, "getReturnsHistory", async () => {
+      const invalid = badRange(input);
+      if (invalid) return invalid;
+      try {
+        const { data, meta } = await getBackOfficeReturns(input);
+        return await withSandboxCopy(
+          { ok: true as const, meta, returns: data.map(summarizeReturn) },
+          "returns",
+          name,
+        );
+      } catch (err) {
+        return toToolError(err, "The returns history");
+      }
+    });
   },
 });
 
@@ -224,30 +229,32 @@ export const getInventoryStock = tool({
     limit: z.number().int().min(1).max(200).optional().describe("1–200 per page, default 50"),
     saveAs,
   }),
-  execute: async ({ saveAs: name, ...input }) => {
+  execute: async ({ saveAs: name, ...input }, { toolCallId }) => {
     "use step";
-    try {
-      const { data, meta } = await getBackOfficeStock(input);
-      return await withSandboxCopy(
-        {
-          ok: true as const,
-          meta,
-          stock: data.map((s) => ({
-            productId: s.productId,
-            name: s.product.name,
-            category: s.product.category,
-            stock: s.stock,
-            inStock: s.inStock,
-            lowStock: s.lowStock,
-            updatedAt: s.updatedAt,
-          })),
-        },
-        "stock",
-        name,
-      );
-    } catch (err) {
-      return toToolError(err, "The inventory");
-    }
+    return withRetryNotice(toolCallId, "getInventoryStock", async () => {
+      try {
+        const { data, meta } = await getBackOfficeStock(input);
+        return await withSandboxCopy(
+          {
+            ok: true as const,
+            meta,
+            stock: data.map((s) => ({
+              productId: s.productId,
+              name: s.product.name,
+              category: s.product.category,
+              stock: s.stock,
+              inStock: s.inStock,
+              lowStock: s.lowStock,
+              updatedAt: s.updatedAt,
+            })),
+          },
+          "stock",
+          name,
+        );
+      } catch (err) {
+        return toToolError(err, "The inventory");
+      }
+    });
   },
 });
 
@@ -267,35 +274,37 @@ export const getSalesAnalytics = tool({
       .describe("Restrict to one product ID (e.g. hoodie_001). Use searchCatalog to find it."),
     saveAs,
   }),
-  execute: async ({ saveAs: name, ...input }) => {
+  execute: async ({ saveAs: name, ...input }, { toolCallId }) => {
     "use step";
-    const invalid = badRange(input);
-    if (invalid) return invalid;
-    try {
-      const { data, meta } = await getBackOfficeSales(input);
-      return await withSandboxCopy(
-        {
-          ok: true as const,
-          meta,
-          sales: data.map((r) => ({
-            productId: r.productId,
-            name: r.product.name,
-            category: r.product.category,
-            price: r.product.price,
-            unitsSold: r.unitsSold,
-            ordersCount: r.ordersCount,
-            revenue: r.revenue,
-          })),
-        },
-        "sales",
-        name,
-      );
-    } catch (err) {
-      return toToolError(
-        err,
-        input.productId ? `Sales for product "${input.productId}"` : "The sales analytics",
-      );
-    }
+    return withRetryNotice(toolCallId, "getSalesAnalytics", async () => {
+      const invalid = badRange(input);
+      if (invalid) return invalid;
+      try {
+        const { data, meta } = await getBackOfficeSales(input);
+        return await withSandboxCopy(
+          {
+            ok: true as const,
+            meta,
+            sales: data.map((r) => ({
+              productId: r.productId,
+              name: r.product.name,
+              category: r.product.category,
+              price: r.product.price,
+              unitsSold: r.unitsSold,
+              ordersCount: r.ordersCount,
+              revenue: r.revenue,
+            })),
+          },
+          "sales",
+          name,
+        );
+      } catch (err) {
+        return toToolError(
+          err,
+          input.productId ? `Sales for product "${input.productId}"` : "The sales analytics",
+        );
+      }
+    });
   },
 });
 
@@ -313,47 +322,51 @@ export const searchCatalog = tool({
     limit: z.number().int().min(1).max(100).optional().describe("1–100, default 50"),
     saveAs,
   }),
-  execute: async ({ query, category, limit, saveAs: name }) => {
+  execute: async ({ query, category, limit, saveAs: name }, { toolCallId }) => {
     "use step";
-    try {
-      const products = await getProducts({
-        search: query || undefined,
-        category: category || undefined,
-        limit: limit ?? 50,
-      });
-      return await withSandboxCopy(
-        {
-          ok: true as const,
-          count: products.length,
-          products: products.map((p) => ({
-            id: p.id,
-            slug: p.slug,
-            name: p.name,
-            category: p.category,
-            price: p.price,
-            currency: p.currency,
-          })),
-        },
-        "products",
-        name,
-      );
-    } catch (err) {
-      return toToolError(err, "The catalog search");
-    }
+    return withRetryNotice(toolCallId, "searchCatalog", async () => {
+      try {
+        const products = await getProducts({
+          search: query || undefined,
+          category: category || undefined,
+          limit: limit ?? 50,
+        });
+        return await withSandboxCopy(
+          {
+            ok: true as const,
+            count: products.length,
+            products: products.map((p) => ({
+              id: p.id,
+              slug: p.slug,
+              name: p.name,
+              category: p.category,
+              price: p.price,
+              currency: p.currency,
+            })),
+          },
+          "products",
+          name,
+        );
+      } catch (err) {
+        return toToolError(err, "The catalog search");
+      }
+    });
   },
 });
 
 export const listCategories = tool({
   description: "List the catalog's categories with their slugs and product counts.",
   inputSchema: z.object({}),
-  execute: async () => {
+  execute: async (_input, { toolCallId }) => {
     "use step";
-    try {
-      const categories = await getCategories({ fresh: true });
-      return { ok: true as const, categories };
-    } catch (err) {
-      return toToolError(err, "The category list");
-    }
+    return withRetryNotice(toolCallId, "listCategories", async () => {
+      try {
+        const categories = await getCategories({ fresh: true });
+        return { ok: true as const, categories };
+      } catch (err) {
+        return toToolError(err, "The category list");
+      }
+    });
   },
 });
 
@@ -384,30 +397,32 @@ export const bash = tool({
   inputSchema: z.object({
     command: z.string().min(1).max(20_000).describe("The bash command to run, e.g. python3 script.py"),
   }),
-  execute: async ({ command }) => {
+  execute: async ({ command }, { toolCallId }) => {
     "use step";
-    let result;
-    try {
-      result = await runInSandbox(command, { timeoutMs: COMMAND_TIMEOUT_MS });
-    } catch (err) {
-      // The sandbox couldn't be reached or the command couldn't start:
-      // retry the step while attempts remain, then report it.
-      retryIfTransient(err, "bash");
-      console.error("[bash] sandbox failed:", err);
-      return { ok: false as const, error: "The sandbox is unavailable right now. Try again shortly." };
-    }
-    const stdout = clip(result.stdout);
-    const stderr = clip(result.stderr);
-    const timedOut = result.exitCode === 137 && result.durationMs >= COMMAND_TIMEOUT_MS - 1000;
-    return {
-      ok: result.exitCode === 0,
-      exitCode: result.exitCode,
-      stdout: stdout.text,
-      stderr: stderr.text,
-      truncated: stdout.truncated || stderr.truncated,
-      durationMs: result.durationMs,
-      ...(timedOut ? { error: `Timed out after ${COMMAND_TIMEOUT_MS / 1000}s and was stopped.` } : {}),
-    };
+    return withRetryNotice(toolCallId, "bash", async () => {
+      let result;
+      try {
+        result = await runInSandbox(command, { timeoutMs: COMMAND_TIMEOUT_MS });
+      } catch (err) {
+        // The sandbox couldn't be reached or the command couldn't start:
+        // retry the step while attempts remain, then report it.
+        retryIfTransient(err, "bash");
+        console.error("[bash] sandbox failed:", err);
+        return { ok: false as const, error: "The sandbox is unavailable right now. Try again shortly." };
+      }
+      const stdout = clip(result.stdout);
+      const stderr = clip(result.stderr);
+      const timedOut = result.exitCode === 137 && result.durationMs >= COMMAND_TIMEOUT_MS - 1000;
+      return {
+        ok: result.exitCode === 0,
+        exitCode: result.exitCode,
+        stdout: stdout.text,
+        stderr: stderr.text,
+        truncated: stdout.truncated || stderr.truncated,
+        durationMs: result.durationMs,
+        ...(timedOut ? { error: `Timed out after ${COMMAND_TIMEOUT_MS / 1000}s and was stopped.` } : {}),
+      };
+    });
   },
 });
 
@@ -430,16 +445,18 @@ export const remember = tool({
       .max(400)
       .describe("One self-contained sentence, e.g. 'Alex wants revenue in whole dollars, without cents.'"),
   }),
-  execute: async ({ kind, note }) => {
+  execute: async ({ kind, note }, { toolCallId }) => {
     "use step";
-    try {
-      const { added, line } = await appendAdminMemory(kind, note);
-      return { ok: true as const, saved: added, alreadySaved: !added, line };
-    } catch (err) {
-      retryIfTransient(err, "remember");
-      console.error("[remember] saving memory failed:", err);
-      return { ok: false as const, error: "Memory couldn't be saved right now; nothing was stored." };
-    }
+    return withRetryNotice(toolCallId, "remember", async () => {
+      try {
+        const { added, line } = await appendAdminMemory(kind, note);
+        return { ok: true as const, saved: added, alreadySaved: !added, line };
+      } catch (err) {
+        retryIfTransient(err, "remember");
+        console.error("[remember] saving memory failed:", err);
+        return { ok: false as const, error: "Memory couldn't be saved right now; nothing was stored." };
+      }
+    });
   },
 });
 

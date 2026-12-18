@@ -7,6 +7,7 @@
 import { AlertCircle, Check, ChevronDown, TerminalSquare } from "lucide-react";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
 import { Spinner } from "@/components/ui/spinner";
+import { isRetryNotice } from "@/lib/retry-notice";
 import { cn } from "@/lib/utils";
 
 type BashOutput = {
@@ -23,12 +24,16 @@ const MAX_COMMAND_LINES = 12;
 
 export function AdminBashCard({ part }: { part: ToolUIPart | DynamicToolUIPart }) {
   const command = (part.input as { command?: string } | undefined)?.command ?? "";
-  const running = part.state === "input-streaming" || part.state === "input-available";
-  const output = part.state === "output-available" ? (part.output as BashOutput) : null;
+  // While the sandbox call is retried, the card gets a temporary "retrying" result.
+  const retry = part.state === "output-available" && isRetryNotice(part.output) ? part.output : null;
+  const running = part.state === "input-streaming" || part.state === "input-available" || retry !== null;
+  const output = part.state === "output-available" && !retry ? (part.output as BashOutput) : null;
   const toolFailed = part.state === "output-error";
   const failed = toolFailed || (output !== null && !output.ok);
 
-  const status = running
+  const status = retry
+    ? `Retrying… (attempt ${retry.attempt} of ${retry.maxAttempts})`
+    : running
     ? "Running…"
     : toolFailed
       ? "Couldn't run"
@@ -61,7 +66,7 @@ export function AdminBashCard({ part }: { part: ToolUIPart | DynamicToolUIPart }
         <span className="font-medium">Sandbox</span>
         <span className="ml-auto flex items-center gap-1.5 text-muted-foreground">
           {running ? (
-            <Spinner className="size-3.5" />
+            <Spinner className={cn("size-3.5", retry && "text-amber-600 dark:text-amber-400")} />
           ) : failed ? (
             <AlertCircle className="size-3.5 text-red-600 dark:text-red-400" aria-hidden="true" />
           ) : (
