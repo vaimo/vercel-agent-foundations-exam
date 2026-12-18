@@ -39,9 +39,12 @@ const SUGGESTIONS = [
 ];
 
 // Each turn runs as a durable workflow (lib/workflows/admin-chat-flow.ts).
-// The employee's browser keeps the conversation, so a reload continues it;
-// "New conversation" starts over. Admin keys are separate from the shop's.
+// The employee's browser keeps the conversation and the ID of the run still
+// streaming, so a reload or dropped connection reconnects to that run instead
+// of losing the reply; "New conversation" starts over. Admin keys are separate
+// from the shop's.
 const MESSAGES_KEY = "ship-it-shop:admin-chat-messages";
+const RUN_KEY = "ship-it-shop:admin-chat-run-id";
 const MAX_STORED_MESSAGES = 60;
 
 function readStoredMessages(): AdminAgentUIMessage[] {
@@ -53,23 +56,52 @@ function readStoredMessages(): AdminAgentUIMessage[] {
   }
 }
 
-const transport = new WorkflowChatTransport<AdminAgentUIMessage>({ api: "/api/admin/chat" });
+const transport = new WorkflowChatTransport<AdminAgentUIMessage>({
+  api: "/api/admin/chat",
+  onChatSendMessage: (response) => {
+    const runId = response.headers.get("x-workflow-run-id");
+    if (runId) localStorage.setItem(RUN_KEY, runId);
+  },
+  onChatEnd: () => localStorage.removeItem(RUN_KEY),
+  prepareReconnectToStreamRequest: ({ api, ...rest }) => {
+    const runId = localStorage.getItem(RUN_KEY);
+    if (!runId) throw new Error("No reply to resume.");
+    return { ...rest, api: `/api/admin/chat/${encodeURIComponent(runId)}/stream` };
+  },
+});
 
 /**
  * Loads the saved conversation after mount (localStorage isn't available
  * during server rendering), then mounts the chat with it.
  */
 export function AdminAgentChat() {
-  const [saved, setSaved] = useState<AdminAgentUIMessage[] | null>(null);
-  useEffect(() => setSaved(readStoredMessages()), []);
+  const [saved, setSaved] = useState<{ messages: AdminAgentUIMessage[]; resume: boolean } | null>(
+    null,
+  );
+  useEffect(
+    () => setSaved({ messages: readStoredMessages(), resume: Boolean(localStorage.getItem(RUN_KEY)) }),
+    [],
+  );
   if (!saved) return null;
-  return <AdminChatSession initialMessages={saved} />;
+  return <AdminChatSession initialMessages={saved.messages} resume={saved.resume} />;
 }
 
-function AdminChatSession({ initialMessages }: { initialMessages: AdminAgentUIMessage[] }) {
+function AdminChatSession({
+  initialMessages,
+  resume,
+}: {
+  initialMessages: AdminAgentUIMessage[];
+  resume: boolean;
+}) {
   const [input, setInput] = useState("");
   const { messages, setMessages, sendMessage, status, stop, error, regenerate } =
-    useChat<AdminAgentUIMessage>({ transport, messages: initialMessages });
+    useChat<AdminAgentUIMessage>({
+      transport,
+      messages: initialMessages,
+      // Reconnect to a reply that was still streaming when the page was
+      // closed or the connection dropped.
+      resume,
+    });
 
   const busy = status === "submitted" || status === "streaming";
 
@@ -84,6 +116,7 @@ function AdminChatSession({ initialMessages }: { initialMessages: AdminAgentUIMe
     if (busy) return;
     setMessages([]);
     localStorage.removeItem(MESSAGES_KEY);
+    localStorage.removeItem(RUN_KEY);
   };
 
   const send = (text: string) => {
