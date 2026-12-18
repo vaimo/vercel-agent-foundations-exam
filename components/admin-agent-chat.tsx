@@ -58,6 +58,21 @@ function readStoredMessages(): AdminAgentUIMessage[] {
   }
 }
 
+/** What went wrong, in words an employee can act on (no raw server text). */
+function describeError(error: Error) {
+  const message = error.message ?? "";
+  if (/Failed to fetch chat: 401/.test(message)) {
+    return { text: "Your admin session has expired. Sign in again to continue.", signIn: true };
+  }
+  if (/Failed to fetch chat: (5\d\d|4(08|29))/.test(message)) {
+    return { text: "The admin agent is unavailable right now. Please try again.", signIn: false };
+  }
+  if (error.name === "TypeError" || /fetch failed|NetworkError|Load failed|Failed to fetch$/i.test(message)) {
+    return { text: "Can't reach the server. Check your connection and try again.", signIn: false };
+  }
+  return { text: "Something went wrong. Please try again.", signIn: false };
+}
+
 const transport = new WorkflowChatTransport<AdminAgentUIMessage>({
   api: "/api/admin/chat",
   onChatSendMessage: (response) => {
@@ -189,11 +204,17 @@ function AdminChatSession({
             >
               <span className="flex items-center gap-2 text-destructive">
                 <AlertCircle className="size-4" aria-hidden="true" />
-                Something went wrong. Please try again.
+                {describeError(error).text}
               </span>
-              <Button size="sm" variant="outline" onClick={() => regenerate()}>
-                Retry
-              </Button>
+              {describeError(error).signIn ? (
+                <Button size="sm" variant="outline" asChild>
+                  <a href="/admin/login">Sign in</a>
+                </Button>
+              ) : (
+                <Button size="sm" variant="outline" onClick={() => regenerate()}>
+                  Retry
+                </Button>
+              )}
             </div>
           )}
         </ConversationContent>
