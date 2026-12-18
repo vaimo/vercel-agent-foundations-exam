@@ -5,6 +5,7 @@ import {
   getBackOfficeSales,
   getBackOfficeStock,
   getBackOfficeSupportTickets,
+  getProducts,
 } from "@/lib/api";
 import type { Return, SupportTicket } from "@/lib/types";
 import { toToolError } from "@/lib/tool-errors";
@@ -230,9 +231,49 @@ export const getSalesAnalytics = tool({
   },
 });
 
+// ---------------------------------------------------------------------------
+// Catalog context
+// ---------------------------------------------------------------------------
+
+export const searchCatalog = tool({
+  description:
+    "Find products in the catalog by text and/or category to get their product IDs, names and prices (cents) " +
+    "before combining back-office data. Without arguments it lists the catalog.",
+  inputSchema: z.object({
+    query: z.string().trim().max(100).optional().describe("Words from the product name, e.g. 'hoodie'."),
+    category: z.string().trim().max(50).optional().describe("Category slug from listCategories."),
+    limit: z.number().int().min(1).max(100).optional().describe("1–100, default 50"),
+  }),
+  execute: async ({ query, category, limit }) => {
+    "use step";
+    try {
+      const products = await getProducts({
+        search: query || undefined,
+        category: category || undefined,
+        limit: limit ?? 50,
+      });
+      return {
+        ok: true as const,
+        count: products.length,
+        products: products.map((p) => ({
+          id: p.id,
+          slug: p.slug,
+          name: p.name,
+          category: p.category,
+          price: p.price,
+          currency: p.currency,
+        })),
+      };
+    } catch (err) {
+      return toToolError(err, "The catalog search");
+    }
+  },
+});
+
 export const adminTools = {
   getSupportTickets,
   getReturnsHistory,
   getInventoryStock,
   getSalesAnalytics,
+  searchCatalog,
 };
