@@ -1,6 +1,7 @@
 import { createModelCallToUIChunkTransform } from "@ai-sdk/workflow";
 import { createUIMessageStreamResponse } from "ai";
 import { getRun } from "workflow/api";
+import { isWorkflow } from "@/lib/workflows/run-names";
 
 const RUN_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -18,7 +19,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const run = getRun(id);
   try {
     // Only chat runs can be streamed here (not return runs).
-    if (!(await run.exists) || !(await run.workflowName).includes("chatFlow")) {
+    if (!(await run.exists) || !isWorkflow(await run.workflowName, "chatFlow")) {
       return Response.json({ error: "Chat not found." }, { status: 404 });
     }
   } catch (err) {

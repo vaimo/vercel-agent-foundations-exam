@@ -6,6 +6,7 @@ import {
   type ReturnFlowStep,
   type ReturnProgress,
 } from "@/lib/workflows/return-flow";
+import { isWorkflow } from "@/lib/workflows/run-names";
 
 /** What the return card sees. Never includes the retry hook token. */
 export type ReturnStatus =
@@ -26,7 +27,7 @@ export const RUN_ID = /^[A-Za-z0-9_-]{1,128}$/;
 export async function getReturnRun(runId: string) {
   if (!RUN_ID.test(runId)) return null;
   const run = getRun<ReturnFlowResult>(runId);
-  if (!(await run.exists) || !(await run.workflowName).includes("returnFlow")) return null;
+  if (!(await run.exists) || !isWorkflow(await run.workflowName, "returnFlow")) return null;
   return run;
 }
 
