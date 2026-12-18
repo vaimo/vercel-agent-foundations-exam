@@ -38,3 +38,25 @@ export async function readAdminMemory(): Promise<AdminMemory> {
     return { status: "unavailable" };
   }
 }
+
+export const MEMORY_KINDS = ["preference", "correction", "business_context"] as const;
+export type MemoryKind = (typeof MEMORY_KINDS)[number];
+
+/**
+ * Append one note to the memory file as "- [YYYY-MM-DD] (kind) note".
+ * Returns false when the same note is already saved.
+ */
+export async function appendAdminMemory(kind: MemoryKind, note: string): Promise<{ added: boolean; line: string }> {
+  const sandbox = await getAdminSandbox();
+  const buffer = await sandbox.readFileToBuffer({ path: MEMORY_PATH });
+  const current = buffer ? new TextDecoder().decode(buffer) : "";
+  const clean = note.replace(/\s+/g, " ").trim();
+  const duplicate = current
+    .split("\n")
+    .some((l) => l.replace(/^- \[[^\]]*\] \([^)]*\) /, "").trim().toLowerCase() === clean.toLowerCase());
+  const line = `- [${new Date().toISOString().slice(0, 10)}] (${kind}) ${clean}`;
+  if (duplicate) return { added: false, line };
+  const next = `${current}${current && !current.endsWith("\n") ? "\n" : ""}${line}\n`;
+  await sandbox.writeFiles([{ path: MEMORY_PATH, content: next }]);
+  return { added: true, line };
+}

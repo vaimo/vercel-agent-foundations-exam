@@ -12,6 +12,7 @@ import {
 import type { Return, SupportTicket } from "@/lib/types";
 import { retryIfTransient, toToolError } from "@/lib/tool-errors";
 import { getAdminSandbox, runInSandbox, SANDBOX_HOME } from "@/lib/sandbox";
+import { appendAdminMemory, MEMORY_KINDS, MEMORY_PATH } from "@/lib/admin-memory";
 
 /**
  * Store admin agent tools. Admin-only: they are never given to the shopping
@@ -407,6 +408,38 @@ export const bash = tool({
   },
 });
 
+// ---------------------------------------------------------------------------
+// Persistent memory
+// ---------------------------------------------------------------------------
+
+export const remember = tool({
+  description:
+    `Save one short note to the admin's persistent memory (${MEMORY_PATH} in the sandbox) so later ` +
+    "conversations apply it: an employee preference, a correction of something you got wrong, or business " +
+    "context (definitions, thresholds, known events). Never save store data or numbers that change, secrets, " +
+    "credentials or customer personal data.",
+  inputSchema: z.object({
+    kind: z.enum(MEMORY_KINDS).describe("preference, correction or business_context"),
+    note: z
+      .string()
+      .trim()
+      .min(5)
+      .max(400)
+      .describe("One self-contained sentence, e.g. 'Alex wants revenue in whole dollars, without cents.'"),
+  }),
+  execute: async ({ kind, note }) => {
+    "use step";
+    try {
+      const { added, line } = await appendAdminMemory(kind, note);
+      return { ok: true as const, saved: added, alreadySaved: !added, line };
+    } catch (err) {
+      retryIfTransient(err, "remember");
+      console.error("[remember] saving memory failed:", err);
+      return { ok: false as const, error: "Memory couldn't be saved right now; nothing was stored." };
+    }
+  },
+});
+
 export const adminTools = {
   getSupportTickets,
   getReturnsHistory,
@@ -415,4 +448,5 @@ export const adminTools = {
   searchCatalog,
   listCategories,
   bash,
+  remember,
 };
