@@ -21,7 +21,7 @@ import {
   PromptInputTextarea,
   PromptInputTools,
 } from "@/components/ai-elements/prompt-input";
-import { Suggestion, Suggestions } from "@/components/ai-elements/suggestion";
+import { ChatSuggestions } from "@/components/chat-suggestions";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { AdminBashCard } from "@/components/admin-bash-card";
@@ -29,7 +29,6 @@ import { AdminMemoryNote } from "@/components/admin-memory-note";
 import { AdminToolActivity } from "@/components/admin-tool-activity";
 import type { AdminAgentUIMessage } from "@/lib/admin-agent";
 import { closeInterruptedToolCalls } from "@/lib/interrupted-tool-calls";
-import { cn } from "@/lib/utils";
 
 // Starting prompts for operational questions, together covering every
 // admin tool: inventory, sales, support, returns, catalog search, categories,
@@ -229,25 +228,12 @@ function AdminChatSession({
       </Conversation>
 
       <div className="flex flex-col gap-3 border-t p-3">
-        <Suggestions
-          className={messages.length === 0 ? "w-full flex-wrap" : "w-full flex-wrap gap-1.5"}
-          aria-label="Suggested questions"
-        >
-          {SUGGESTIONS.map((s) => (
-            <Suggestion
-              key={s}
-              suggestion={s}
-              onClick={send}
-              disabled={busy}
-              // Long prompts wrap inside the chip on narrow screens instead
-              // of running off the edge.
-              className={cn(
-                "h-auto max-w-full py-1.5 text-left whitespace-normal",
-                messages.length === 0 ? "min-h-8" : "min-h-7 px-3 py-1 text-xs",
-              )}
-            />
-          ))}
-        </Suggestions>
+        <ChatSuggestions
+          suggestions={SUGGESTIONS}
+          onSelect={send}
+          disabled={busy}
+          started={messages.length > 0}
+        />
         <PromptInput onSubmit={handleSubmit}>
           <PromptInputBody>
             <PromptInputTextarea
