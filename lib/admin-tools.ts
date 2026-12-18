@@ -1,4 +1,5 @@
 import { tool } from "ai";
+import { getWorkflowMetadata } from "workflow";
 import { z } from "zod";
 import {
   getBackOfficeReturns,
@@ -10,7 +11,7 @@ import {
 } from "@/lib/api";
 import type { Return, SupportTicket } from "@/lib/types";
 import { retryIfTransient, toToolError } from "@/lib/tool-errors";
-import { runInSandbox, SANDBOX_HOME } from "@/lib/sandbox";
+import { getAdminSandbox, runInSandbox, SANDBOX_HOME } from "@/lib/sandbox";
 
 /**
  * Store admin agent tools. Admin-only: they are never given to the shopping
@@ -46,6 +47,47 @@ function badRange(range: { from?: string; to?: string }) {
     return { ok: false as const, error: "The start date is after the end date." };
   }
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// Hand-off to the sandbox
+// ---------------------------------------------------------------------------
+
+const saveAs = z
+  .string()
+  .regex(/^[a-z0-9_-]{1,40}$/, "Lowercase letters, digits, - and _")
+  .optional()
+  .describe(
+    "To compute with bash: also save the full result as JSON in the sandbox under this name. " +
+      "The reply then gives its path and only the first rows.",
+  );
+
+const PREVIEW_ROWS = 10;
+
+/**
+ * Store data reaches the sandbox from the server, never by the model copying
+ * JSON into a command: with `saveAs`, the full result is written to
+ * data/<run ID>/<name>.json (fresh for every turn, so saved scripts always
+ * work on current data) and the model gets the path plus a short preview.
+ */
+async function withSandboxCopy<R extends { ok: true }>(result: R, rowsKey: keyof R, name?: string) {
+  if (!name) return result;
+  const rows = result[rowsKey] as unknown[];
+  const path = `data/${getWorkflowMetadata().workflowRunId}/${name}.json`;
+  try {
+    const sandbox = await getAdminSandbox();
+    await sandbox.writeFiles([{ path: `${SANDBOX_HOME}/${path}`, content: JSON.stringify(result) }]);
+  } catch (err) {
+    console.error("[admin-tools] saving to the sandbox failed:", err);
+    return { ...result, savedTo: null, saveError: "Couldn't save this result to the sandbox." };
+  }
+  return {
+    ...result,
+    [rowsKey]: rows.slice(0, PREVIEW_ROWS),
+    savedTo: `${SANDBOX_HOME}/${path}`,
+    rowsSaved: rows.length,
+    note: `Full result saved; showing the first ${Math.min(PREVIEW_ROWS, rows.length)} of ${rows.length} rows. JSON shape: { ok, meta, ${String(rowsKey)}: [...] }.`,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -93,14 +135,19 @@ export const getSupportTickets = tool({
       .optional()
       .describe("Staff username, e.g. `alex`. Unassigned tickets are excluded when set."),
     limit: z.number().int().min(1).max(500).optional().describe("1–500, default 25"),
+    saveAs,
   }),
-  execute: async (input) => {
+  execute: async ({ saveAs: name, ...input }) => {
     "use step";
     const invalid = badRange(input);
     if (invalid) return invalid;
     try {
       const { data, meta } = await getBackOfficeSupportTickets(input);
-      return { ok: true as const, meta, tickets: data.map(summarizeTicket) };
+      return await withSandboxCopy(
+        { ok: true as const, meta, tickets: data.map(summarizeTicket) },
+        "tickets",
+        name,
+      );
     } catch (err) {
       return toToolError(err, "The support ticket list");
     }
@@ -137,14 +184,19 @@ export const getReturnsHistory = tool({
     status: z.enum(["pending", "processing", "completed"]).optional(),
     decision: z.enum(["approved", "rejected", "needs_info"]).optional(),
     limit: z.number().int().min(1).max(500).optional().describe("1–500, default 25"),
+    saveAs,
   }),
-  execute: async (input) => {
+  execute: async ({ saveAs: name, ...input }) => {
     "use step";
     const invalid = badRange(input);
     if (invalid) return invalid;
     try {
       const { data, meta } = await getBackOfficeReturns(input);
-      return { ok: true as const, meta, returns: data.map(summarizeReturn) };
+      return await withSandboxCopy(
+        { ok: true as const, meta, returns: data.map(summarizeReturn) },
+        "returns",
+        name,
+      );
     } catch (err) {
       return toToolError(err, "The returns history");
     }
@@ -166,24 +218,29 @@ export const getInventoryStock = tool({
     inStock: z.boolean().optional().describe("true: only products with at least one unit; false: only sold out."),
     page: z.number().int().min(1).max(1000).optional().describe("1-based page, default 1"),
     limit: z.number().int().min(1).max(200).optional().describe("1–200 per page, default 50"),
+    saveAs,
   }),
-  execute: async (input) => {
+  execute: async ({ saveAs: name, ...input }) => {
     "use step";
     try {
       const { data, meta } = await getBackOfficeStock(input);
-      return {
-        ok: true as const,
-        meta,
-        stock: data.map((s) => ({
-          productId: s.productId,
-          name: s.product.name,
-          category: s.product.category,
-          stock: s.stock,
-          inStock: s.inStock,
-          lowStock: s.lowStock,
-          updatedAt: s.updatedAt,
-        })),
-      };
+      return await withSandboxCopy(
+        {
+          ok: true as const,
+          meta,
+          stock: data.map((s) => ({
+            productId: s.productId,
+            name: s.product.name,
+            category: s.product.category,
+            stock: s.stock,
+            inStock: s.inStock,
+            lowStock: s.lowStock,
+            updatedAt: s.updatedAt,
+          })),
+        },
+        "stock",
+        name,
+      );
     } catch (err) {
       return toToolError(err, "The inventory");
     }
@@ -204,26 +261,31 @@ export const getSalesAnalytics = tool({
       .max(100)
       .optional()
       .describe("Restrict to one product ID (e.g. hoodie_001). Use searchCatalog to find it."),
+    saveAs,
   }),
-  execute: async (input) => {
+  execute: async ({ saveAs: name, ...input }) => {
     "use step";
     const invalid = badRange(input);
     if (invalid) return invalid;
     try {
       const { data, meta } = await getBackOfficeSales(input);
-      return {
-        ok: true as const,
-        meta,
-        sales: data.map((r) => ({
-          productId: r.productId,
-          name: r.product.name,
-          category: r.product.category,
-          price: r.product.price,
-          unitsSold: r.unitsSold,
-          ordersCount: r.ordersCount,
-          revenue: r.revenue,
-        })),
-      };
+      return await withSandboxCopy(
+        {
+          ok: true as const,
+          meta,
+          sales: data.map((r) => ({
+            productId: r.productId,
+            name: r.product.name,
+            category: r.product.category,
+            price: r.product.price,
+            unitsSold: r.unitsSold,
+            ordersCount: r.ordersCount,
+            revenue: r.revenue,
+          })),
+        },
+        "sales",
+        name,
+      );
     } catch (err) {
       return toToolError(
         err,
@@ -245,8 +307,9 @@ export const searchCatalog = tool({
     query: z.string().trim().max(100).optional().describe("Words from the product name, e.g. 'hoodie'."),
     category: z.string().trim().max(50).optional().describe("Category slug from listCategories."),
     limit: z.number().int().min(1).max(100).optional().describe("1–100, default 50"),
+    saveAs,
   }),
-  execute: async ({ query, category, limit }) => {
+  execute: async ({ query, category, limit, saveAs: name }) => {
     "use step";
     try {
       const products = await getProducts({
@@ -254,18 +317,22 @@ export const searchCatalog = tool({
         category: category || undefined,
         limit: limit ?? 50,
       });
-      return {
-        ok: true as const,
-        count: products.length,
-        products: products.map((p) => ({
-          id: p.id,
-          slug: p.slug,
-          name: p.name,
-          category: p.category,
-          price: p.price,
-          currency: p.currency,
-        })),
-      };
+      return await withSandboxCopy(
+        {
+          ok: true as const,
+          count: products.length,
+          products: products.map((p) => ({
+            id: p.id,
+            slug: p.slug,
+            name: p.name,
+            category: p.category,
+            price: p.price,
+            currency: p.currency,
+          })),
+        },
+        "products",
+        name,
+      );
     } catch (err) {
       return toToolError(err, "The catalog search");
     }
