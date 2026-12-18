@@ -112,6 +112,17 @@ function AdminChatSession({
     else localStorage.setItem(MESSAGES_KEY, JSON.stringify(messages.slice(-MAX_STORED_MESSAGES)));
   }, [messages, status]);
 
+  // Stop means stop: cut the stream, cancel the run on the server and forget
+  // it, so a refresh doesn't resume it. What was shown stays.
+  const stopReply = () => {
+    const runId = localStorage.getItem(RUN_KEY);
+    localStorage.removeItem(RUN_KEY);
+    stop();
+    if (runId) {
+      fetch(`/api/admin/chat/${encodeURIComponent(runId)}`, { method: "DELETE" }).catch(() => {});
+    }
+  };
+
   const newConversation = () => {
     if (busy) return;
     setMessages([]);
@@ -221,7 +232,7 @@ function AdminChatSession({
                 </Button>
               )}
             </PromptInputTools>
-            <PromptInputSubmit status={status} onStop={stop} disabled={!busy && !input.trim()} />
+            <PromptInputSubmit status={status} onStop={stopReply} disabled={!busy && !input.trim()} />
           </PromptInputFooter>
         </PromptInput>
       </div>
