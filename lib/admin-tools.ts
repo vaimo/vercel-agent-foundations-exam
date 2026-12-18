@@ -5,6 +5,7 @@ import {
   getBackOfficeSales,
   getBackOfficeStock,
   getBackOfficeSupportTickets,
+  getCategories,
   getProducts,
 } from "@/lib/api";
 import type { Return, SupportTicket } from "@/lib/types";
@@ -270,10 +271,25 @@ export const searchCatalog = tool({
   },
 });
 
+export const listCategories = tool({
+  description: "List the catalog's categories with their slugs and product counts.",
+  inputSchema: z.object({}),
+  execute: async () => {
+    "use step";
+    try {
+      const categories = await getCategories({ fresh: true });
+      return { ok: true as const, categories };
+    } catch (err) {
+      return toToolError(err, "The category list");
+    }
+  },
+});
+
 export const adminTools = {
   getSupportTickets,
   getReturnsHistory,
   getInventoryStock,
   getSalesAnalytics,
   searchCatalog,
+  listCategories,
 };
