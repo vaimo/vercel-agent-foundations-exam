@@ -79,6 +79,9 @@ async function withSandboxCopy<R extends { ok: true }>(result: R, rowsKey: keyof
     const sandbox = await getAdminSandbox();
     await sandbox.writeFiles([{ path: `${SANDBOX_HOME}/${path}`, content: JSON.stringify(result) }]);
   } catch (err) {
+    // Retry the step (the read-only fetch runs again) while attempts remain;
+    // then answer with the data and say it couldn't be saved.
+    retryIfTransient(err, "saving to the sandbox");
     console.error("[admin-tools] saving to the sandbox failed:", err);
     return { ...result, savedTo: null, saveError: "Couldn't save this result to the sandbox." };
   }

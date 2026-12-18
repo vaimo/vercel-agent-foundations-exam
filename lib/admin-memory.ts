@@ -1,4 +1,5 @@
 import { getAdminSandbox, SANDBOX_HOME } from "@/lib/sandbox";
+import { retryIfTransient } from "@/lib/tool-errors";
 
 /**
  * The admin agent's persistent memory: one markdown file in the admin
@@ -21,8 +22,10 @@ export type AdminMemory =
 /**
  * Read the memory file at the start of an admin conversation turn. A durable
  * step: its result is recorded in the run, so a retried or resumed run sees
- * the same memory. Never throws: a missing file is "empty", an unreachable
- * sandbox is "unavailable" and the conversation goes on without memory.
+ * the same memory. A sandbox failure is retried while the step has attempts
+ * left; after that it never throws: a missing file is "empty", an
+ * unreachable sandbox is "unavailable" and the conversation goes on without
+ * memory.
  */
 export async function readAdminMemory(): Promise<AdminMemory> {
   "use step";
@@ -34,6 +37,7 @@ export async function readAdminMemory(): Promise<AdminMemory> {
     const truncated = text.length > MAX_MEMORY_CHARS;
     return { status: "loaded", text: truncated ? text.slice(-MAX_MEMORY_CHARS) : text, truncated };
   } catch (err) {
+    retryIfTransient(err, "reading memory");
     console.error("[admin-memory] reading memory failed:", err);
     return { status: "unavailable" };
   }
