@@ -1,9 +1,7 @@
 import { tool } from "ai";
 import { z } from "zod";
-import { getStepMetadata } from "workflow";
 import { start } from "workflow/api";
 import {
-  ApiRequestError,
   getCategories,
   getOrder,
   getProductById,
@@ -13,6 +11,7 @@ import {
 import type { Order, OrderItem, Product } from "@/lib/types";
 import { returnFlow } from "@/lib/workflows/return-flow";
 import { activeReturnRunId } from "@/lib/workflows/return-status";
+import { toToolError } from "@/lib/tool-errors";
 
 /**
  * Shopping agent tools. Every tool:
@@ -24,47 +23,6 @@ import { activeReturnRunId } from "@/lib/workflows/return-status";
  * - runs as a durable workflow step ("use step"): its result is recorded in the
  *   chat run, and transient store errors are retried before giving up.
  */
-
-type ToolError = { ok: false; error: string; notFound?: boolean };
-
-/**
- * Network errors, 5xx and 429 may pass: throw them while the step has
- * attempts left, so the workflow retries the tool call. On the last attempt
- * (or for errors retrying can't fix) the tool answers with a safe error.
- */
-function retryIfTransient(err: unknown, what: string) {
-  const transient =
-    !(err instanceof ApiRequestError) || err.status >= 500 || err.status === 429;
-  if (!transient) return;
-  let attempt: number, maxAttempts: number;
-  try {
-    ({ attempt, maxAttempts } = getStepMetadata());
-  } catch {
-    return; // not running as a workflow step
-  }
-  if (attempt < maxAttempts) {
-    console.log(`[tools] ${what} failed (attempt ${attempt}/${maxAttempts}); retrying`);
-    throw err;
-  }
-}
-
-function toToolError(err: unknown, what: string): ToolError {
-  retryIfTransient(err, what);
-  if (err instanceof ApiRequestError) {
-    if (err.status === 404) {
-      return { ok: false, notFound: true, error: `${what} was not found.` };
-    }
-    if (err.status === 400 || err.status === 422 || err.status === 409) {
-      // Validation/business-rule messages from the store API are safe to relay.
-      return { ok: false, error: err.message };
-    }
-  }
-  console.error(`[tools] ${what} failed:`, err);
-  return {
-    ok: false,
-    error: "The store service is unavailable right now. Please try again shortly.",
-  };
-}
 
 function summarizeProduct(p: Product) {
   return {
