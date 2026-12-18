@@ -28,16 +28,20 @@ import { AdminBashCard } from "@/components/admin-bash-card";
 import { AdminMemoryNote } from "@/components/admin-memory-note";
 import { AdminToolActivity } from "@/components/admin-tool-activity";
 import type { AdminAgentUIMessage } from "@/lib/admin-agent";
+import { cn } from "@/lib/utils";
 
-// Starting prompts for operational questions: inventory, sales, support,
-// returns, and the cross-tool questions the agent can answer.
+// Starting prompts for operational questions, together covering every
+// admin tool: inventory, sales, support, returns, catalog search, categories,
+// sandbox computation and memory.
 const SUGGESTIONS = [
   "Show me low-stock items",
-  "What were yesterday's top sellers?",
   "Summarize this week's revenue",
   "Which open support tickets are urgent?",
+  "Show this month's rejected returns with their orders and refunds",
+  "How are hoodie sales this month?",
+  "Which category earned the most revenue this month?",
   "Which products have the highest return rate?",
-  "Which top sellers are running low on stock?",
+  "Remember: I prefer revenue in whole dollars",
 ];
 
 // Each turn runs as a durable workflow (lib/workflows/admin-chat-flow.ts).
@@ -232,7 +236,12 @@ function AdminChatSession({
               suggestion={s}
               onClick={send}
               disabled={busy}
-              className={messages.length === 0 ? undefined : "h-7 px-3 text-xs"}
+              // Long prompts wrap inside the chip on narrow screens instead
+              // of running off the edge.
+              className={cn(
+                "h-auto max-w-full py-1.5 text-left whitespace-normal",
+                messages.length === 0 ? "min-h-8" : "min-h-7 px-3 py-1 text-xs",
+              )}
             />
           ))}
         </Suggestions>
