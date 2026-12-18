@@ -29,6 +29,11 @@ function filtersOf(input: unknown): string[] {
 }
 
 function summaryOf(output: Record<string, unknown>): string {
+  const saved = typeof output.savedTo === "string" ? " · saved to sandbox" : "";
+  return rowsSummary(output) + saved;
+}
+
+function rowsSummary(output: Record<string, unknown>): string {
   const meta = output.meta as
     | { count?: number; from?: string; to?: string; pagination?: { page: number; totalPages: number; total: number } }
     | undefined;
@@ -36,13 +41,15 @@ function summaryOf(output: Record<string, unknown>): string {
     meta?.from && meta?.to ? ` · ${meta.from.slice(0, 10)} → ${meta.to.slice(0, 10)}` : "";
   for (const key of ["tickets", "returns", "sales", "products", "categories"]) {
     const rows = output[key];
-    if (Array.isArray(rows)) return `${rows.length} ${key}${range}`;
+    if (Array.isArray(rows)) {
+      const total = typeof output.rowsSaved === "number" ? output.rowsSaved : rows.length;
+      return `${total} ${key}${range}`;
+    }
   }
   if (Array.isArray(output.stock)) {
     const p = meta?.pagination;
-    return p
-      ? `${output.stock.length} of ${p.total} products · page ${p.page}/${p.totalPages}`
-      : `${output.stock.length} products`;
+    const n = typeof output.rowsSaved === "number" ? output.rowsSaved : output.stock.length;
+    return p ? `${n} of ${p.total} products · page ${p.page}/${p.totalPages}` : `${n} products`;
   }
   return "Done";
 }

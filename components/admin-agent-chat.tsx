@@ -24,6 +24,7 @@ import {
 import { Suggestion, Suggestions } from "@/components/ai-elements/suggestion";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
+import { AdminBashCard } from "@/components/admin-bash-card";
 import { AdminToolActivity } from "@/components/admin-tool-activity";
 import type { AdminAgentUIMessage } from "@/lib/admin-agent";
 
@@ -157,6 +158,9 @@ function AdminChatSession({
                     const key = `${m.id}-${i}`;
                     if (p.type === "text") {
                       return <MessageResponse key={key}>{p.text}</MessageResponse>;
+                    }
+                    if (p.type === "tool-bash") {
+                      return <AdminBashCard key={key} part={p} />;
                     }
                     if (isToolUIPart(p)) {
                       return <AdminToolActivity key={key} part={p} />;
