@@ -9,7 +9,8 @@ import {
   getProducts,
 } from "@/lib/api";
 import type { Return, SupportTicket } from "@/lib/types";
-import { toToolError } from "@/lib/tool-errors";
+import { retryIfTransient, toToolError } from "@/lib/tool-errors";
+import { runInSandbox, SANDBOX_HOME } from "@/lib/sandbox";
 
 /**
  * Store admin agent tools. Admin-only: they are never given to the shopping
@@ -285,6 +286,60 @@ export const listCategories = tool({
   },
 });
 
+// ---------------------------------------------------------------------------
+// Sandbox computation
+// ---------------------------------------------------------------------------
+
+const COMMAND_TIMEOUT_MS = 60_000;
+const MAX_OUTPUT_CHARS = 8_000;
+
+/** Keep the start and the end of long output (errors are usually at the end). */
+function clip(text: string) {
+  if (text.length <= MAX_OUTPUT_CHARS) return { text, truncated: false };
+  const half = MAX_OUTPUT_CHARS / 2;
+  const cut = text.length - MAX_OUTPUT_CHARS;
+  return {
+    text: `${text.slice(0, half)}\n… [${cut} characters cut] …\n${text.slice(-half)}`,
+    truncated: true,
+  };
+}
+
+export const bash = tool({
+  description:
+    `Run a bash command in the admin's isolated Vercel Sandbox (Linux, python3 with the standard library, no internet). ` +
+    `Commands run in ${SANDBOX_HOME}, which persists between conversations. Use it to compute aggregates, joins, ` +
+    `rankings and rates over fetched store data instead of doing arithmetic yourself. ` +
+    `Returns stdout, stderr and the exit code; a command is killed after ${COMMAND_TIMEOUT_MS / 1000}s.`,
+  inputSchema: z.object({
+    command: z.string().min(1).max(20_000).describe("The bash command to run, e.g. python3 script.py"),
+  }),
+  execute: async ({ command }) => {
+    "use step";
+    let result;
+    try {
+      result = await runInSandbox(command, { timeoutMs: COMMAND_TIMEOUT_MS });
+    } catch (err) {
+      // The sandbox couldn't be reached or the command couldn't start:
+      // retry the step while attempts remain, then report it.
+      retryIfTransient(err, "bash");
+      console.error("[bash] sandbox failed:", err);
+      return { ok: false as const, error: "The sandbox is unavailable right now. Try again shortly." };
+    }
+    const stdout = clip(result.stdout);
+    const stderr = clip(result.stderr);
+    const timedOut = result.exitCode === 137 && result.durationMs >= COMMAND_TIMEOUT_MS - 1000;
+    return {
+      ok: result.exitCode === 0,
+      exitCode: result.exitCode,
+      stdout: stdout.text,
+      stderr: stderr.text,
+      truncated: stdout.truncated || stderr.truncated,
+      durationMs: result.durationMs,
+      ...(timedOut ? { error: `Timed out after ${COMMAND_TIMEOUT_MS / 1000}s and was stopped.` } : {}),
+    };
+  },
+});
+
 export const adminTools = {
   getSupportTickets,
   getReturnsHistory,
@@ -292,4 +347,5 @@ export const adminTools = {
   getSalesAnalytics,
   searchCatalog,
   listCategories,
+  bash,
 };
